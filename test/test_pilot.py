@@ -139,7 +139,7 @@ class Early(unittest.TestCase):
         self.addCleanup(thread.stop)
 
     def test_same_phrase_runs_once(self):
-        for words in ("open the calculator", "fix the title please"):
+        for words in ("open the calculator", "please fix the title"):
             self.begun.clear()
             self.app.busy = False
             self.app.early(words)
@@ -148,8 +148,8 @@ class Early(unittest.TestCase):
 
     def test_more_words_reach_the_model(self):
         a = self.app
-        a.early("write a note")
-        a.heard("write a note about the meeting")
+        a.early("write a new note")
+        a.heard("write a new note about the meeting")
         self.assertEqual(len(self.begun), 1)
         self.assertIn("about the meeting", a.waiting[0])
         with self.assertRaises(RuntimeError):
@@ -157,7 +157,7 @@ class Early(unittest.TestCase):
 
     def test_answer_waits_for_the_rest(self):
         a = self.app
-        a.early("what is this")
+        a.early("what is this window")
         a.finished("A window.")
         self.assertTrue(a.busy)
         a.voice.say.assert_not_called()
@@ -170,6 +170,6 @@ class Early(unittest.TestCase):
         self.assertEqual(self.begun[-1][1], [("act", [["scroll", "10"]])])
 
     def test_typing_waits_for_the_whole_phrase(self):
-        for words in ("type hello", "paste that", "go back", "stop", "open"):
+        for words in ("type hello", "paste that", "go back", "stop", "open", "actually no"):
             self.app.early(words)
         self.assertEqual(self.begun, [])

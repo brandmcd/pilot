@@ -312,7 +312,7 @@ def match(words, apps):
     """Return (steps, reply) if the whole utterance is a known command or short chain, else None."""
     if len(words) > 250:
         return None
-    rest = words.strip()
+    rest = re.sub(r"\bdownown\b", "down", words.strip())  # a slip of the speech model
     if m := PREFIX.match(rest):
         rest = rest[m.end():]
     done, reply, opened, parts = [], "", "", 0

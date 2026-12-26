@@ -209,6 +209,8 @@ class App:
             known = match(words, self.apps)
             if known and not (len(known[0]) == 1 and (known[0][0][0] == "open" or scroll(known[0]))):
                 return  # quick anyway, and not harmless if he goes on
+            if not known and len(said.split()) < 4:
+                return  # "Actually, no" and the like say too little to start on
             self.guess = words, known and known[0]
             self.instruct(words)
 
@@ -289,7 +291,7 @@ class App:
                 else:
                     self.launch(turn, what)
                     if n + 1 < len(steps):
-                        if self.opened(what)[0]:  # the next step needs the window
+                        if self.opened(what, 5)[0]:  # the next step needs the window
                             return self.send(words, turn)
         except (RuntimeError, ValueError, OSError) as e:
             reply = str(e)
@@ -493,14 +495,14 @@ class App:
         self.check(turn)
         return [self.seen(jpeg)]
 
-    def opened(self, target):
+    def opened(self, target, patience=2):
         """Wait for what launch() opened to show. Returns what went wrong, or None, and the screen."""
         try:
             self.bar.still = True
             if "://" in target:
                 time.sleep(1.2)  # a page changes the screen several times while it loads
                 return self.desk.ask([])
-            return self.desk.ask([], wait="open")
+            return self.desk.ask([], wait="open", patience=patience)
         finally:
             self.bar.still = False
 

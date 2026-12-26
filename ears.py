@@ -2,6 +2,7 @@
 import collections
 import json
 import os
+import re
 import select
 import subprocess
 import threading
@@ -197,6 +198,8 @@ class Ears:
             if not final or not (final.done() or full):
                 continue
             said = final.result()
+            if voice.during:  # Pilot's own "Done." at the front, picked up as he began
+                said = re.sub(r"^done\b[\s.,!]*(?=\w)", "", said, flags=re.I)
             wait = hold(said)
             if not told and quiet >= EARLY * rate and wait < UNFINISHED_DONE and said and not voice.echo(said):
                 told = True
