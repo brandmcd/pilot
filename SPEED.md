@@ -6,7 +6,7 @@ Measured on the Lenovo (i7-1355U, power-saver profile, Wi-Fi) on 2026-12-26 with
 |---|---|---|---|---|
 | "Open the calculator" | 5.41 s | 0.70 s | 11.35 s | 0.70 s |
 | "Scroll down" | 2.36 s | 0.80 s | 5.23 s | 0.80 s |
-| "Open the text editor and type hello from Pilot" (first app start after a fresh login) | 7.13 s | 0.91 s | 20.0 s | 12.16 s |
+| "Open the text editor and type hello from Pilot" (first app start after a fresh login) | 7.13 s | 0.91 s | 20.0 s | 5.4 and 12.2 s |
 | "Actually no, make it say goodbye instead" (needs the model) | 3.11 s | 2.66 s | 5.85 s | 4.83 s |
 
 ## Why 100 times faster is not possible
