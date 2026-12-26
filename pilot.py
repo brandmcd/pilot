@@ -434,7 +434,10 @@ class App:
                 return [text("Stopped.")]
         except SessionClosed as e:
             with self.state:
-                if turn is self.turn and not self.waiting:
+                if turn is self.turn and self.waiting:
+                    return [text("Interrupted, because Brandon spoke. Part of this may have happened. The screen "
+                                 "still works, so look before you carry on.")]
+                if turn is self.turn:
                     self.halt(str(e))
             return [text(str(e))]
         except (RuntimeError, TypeError, ValueError, OSError) as e:
