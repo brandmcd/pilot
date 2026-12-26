@@ -95,7 +95,7 @@ class Bar:
         self.mic = self.button(row, "microphone-sensitivity-high-symbolic", "Mute", self.flip_mic)
         self.button(row, "input-keyboard-symbolic", "Type instead", self.open_entry)
         self.stop = self.button(row, "media-playback-stop-symbolic", "Stop this task", lambda: app.halt())
-        self.button(row, "view-more-symbolic", "Model", self.open_menu)
+        self.button(row, "view-more-symbolic", "Model and microphone", self.open_menu)
         self.button(row, "window-close-symbolic", "Close Pilot", app.quit)
 
         self.typing = self.make_window(focus=True)
@@ -162,8 +162,10 @@ class Bar:
         self.grip = (self.spot[0] - event.x_root, self.spot[1] - event.y_root)
 
     def dragged(self, _, event):
-        self.touched()
+        if not event.state & Gdk.ModifierType.BUTTON1_MASK:
+            self.grip = None  # the button is up, so this is only the pointer passing over
         if self.grip:
+            self.touched()
             a, (w, h) = self.area(), self.window.get_size()
             self.spot = (max(a.x + w, min(a.x + a.width, int(event.x_root + self.grip[0]))),
                          max(a.y + h, min(a.y + a.height, int(event.y_root + self.grip[1]))))
@@ -222,6 +224,8 @@ class Bar:
         c.fill()
 
     def flip_mic(self):
+        if self.app.ears.vad is None:
+            return
         self.app.mic(not self.app.ears.on)
         self.show_words("Listening" if self.app.ears.on else "Muted", None)
 
@@ -230,6 +234,12 @@ class Bar:
         for name in ("Sonnet", "Opus", "Haiku"):
             item = Gtk.CheckMenuItem(label=name, active=name == self.app.model, draw_as_radio=True)
             item.connect("activate", lambda _, n=name: self.app.choose(n))
+            self.menu.add(item)
+        self.menu.add(Gtk.SeparatorMenuItem())
+        now = self.app.ears.source()
+        for name, label in self.app.ears.found.items():
+            item = Gtk.CheckMenuItem(label=label, active=name == now, draw_as_radio=True)
+            item.connect("activate", lambda _, n=name: self.app.choose_mic(n))
             self.menu.add(item)
         self.menu.show_all()
         self.menu.popup_at_pointer(None)

@@ -8,6 +8,7 @@ Talk to an Ubuntu (GNOME, Wayland) laptop and it does what you ask, in the style
 - Scroll over a long reply to read the rest.
 - Locking the screen stops the task and mutes Pilot. Click the mic after unlocking.
 - Say "close Pilot" to quit. The microphone turns off after 10 quiet minutes.
+- Pilot uses the laptop's own microphone. Pick another from the ⋮ menu.
 
 ## How it works
 

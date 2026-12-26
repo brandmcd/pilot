@@ -78,6 +78,7 @@ class Races(unittest.TestCase):
 
     def test_lock_during_approval(self):
         a = self.app
+        a.ears.vad = Mock()
         a.ears.on = True
         card = a.approval = {"event": threading.Event()}
         a.screen_lock(True)
