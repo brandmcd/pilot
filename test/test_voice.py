@@ -1,6 +1,7 @@
 """Speech timing and echo handling, without a desktop or the models."""
 import os
 import threading
+import time
 import unittest
 from unittest.mock import Mock
 
@@ -52,6 +53,7 @@ class Audio(unittest.TestCase):
 
     def test_early_words_then_the_phrase(self):
         app = Mock(busy=False, state=threading.RLock())
+        app.level.side_effect = lambda value: time.sleep(0.001)  # a microphone never runs ahead of the transcripts
         app.voice.clean.side_effect = lambda block: (block, False, True)
         app.voice.during = app.voice.barged = False
         app.voice.echo.return_value = False
