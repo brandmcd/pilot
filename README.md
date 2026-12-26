@@ -14,13 +14,17 @@ Talk to an Ubuntu (GNOME, Wayland) laptop and it does what you ask, in the style
 
 | File | Job |
 |---|---|
-| `pilot.py` | The app: microphone, speech to text, instructions, stop, tool calls |
+| `pilot.py` | The app: instructions, stop, approvals, tool calls |
+| `ears.py` | Microphone and speech to text |
+| `voice.py` | Spoken replies |
+| `brains.py` | Claude (through Claude Code) and GPT (through Codex) |
+| `desk.py` | Runs `daemon.py` and keeps the current screenshot |
 | `bar.py` | The bar, the approval card and the pointer ring (GTK 3 through XWayland) |
 | `daemon.py` | Screen capture, mouse and keyboard through GNOME's Mutter |
 | `tools.py` | MCP server that passes Claude's tool calls to the app |
 | `install.sh` | Installs the app, speech model, icon and shortcut on the laptop |
 
-Speech becomes text on the laptop (Parakeet 110M and Silero VAD, through sherpa-onnx) and audio is never saved. The text and screenshots go to Claude through the laptop's Claude Code sign-in and use that subscription. Claude gets only Pilot's five tools, with no shell or file access.
+Speech becomes text on the laptop (Parakeet 110M and Silero VAD, through sherpa-onnx) and audio is never saved. The text and screenshots go to the chosen model, through the laptop's Claude Code or ChatGPT sign-in, and use that subscription. The model gets only Pilot's tools, with no shell or file access. Replies are spoken by Supertonic, also on the laptop.
 
 `daemon.py` started as a copy of the one in laptop-control and adds a fix for GNOME dropping the first key of a session.
 

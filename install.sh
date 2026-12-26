@@ -3,7 +3,7 @@
 set -e
 D=~/.local/share/pilot
 mkdir -p $D/models ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps ~/.local/bin
-cp pilot.py bar.py tools.py daemon.py $D/
+cp *.py $D/
 cp pilot.svg ~/.local/share/icons/hicolor/scalable/apps/pilot.svg
 [ -x $D/venv/bin/python ] || ~/.local/bin/uv venv -q --python /usr/bin/python3 --system-site-packages $D/venv
 $D/venv/bin/python -c 'import sherpa_onnx' 2>/dev/null || ~/.local/bin/uv pip install -q --python $D/venv/bin/python sherpa-onnx==2.0.4
