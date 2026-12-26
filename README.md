@@ -6,6 +6,7 @@ Talk to an Ubuntu (GNOME, Wayland) laptop and it does what you ask, in the style
 - Say "stop", click the stop button, press the shortcut, or touch the mouse or keyboard while it acts.
 - Sending, buying, deleting and similar steps wait for a click on Allow. Claude is instructed to ask first; the app cannot tell on its own which clicks are risky.
 - Say "close Pilot" to quit. The microphone turns off after 10 quiet minutes.
+- Pilot uses the laptop's own microphone. Pick another from the ⋮ menu.
 
 ## How it works
 

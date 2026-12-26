@@ -71,6 +71,16 @@ def plain(words):
     return " ".join(re.sub(r"[^a-z' ]", " ", words.lower()).split())
 
 
+def microphones():
+    """Names and descriptions of the microphones PipeWire knows about."""
+    found = {}
+    for item in json.loads(subprocess.run(["pw-dump"], capture_output=True, timeout=5).stdout):
+        p = (item.get("info") or {}).get("props") or {}
+        if p.get("media.class") == "Audio/Source":
+            found[p["node.name"]] = p.get("node.description", p["node.name"])
+    return found
+
+
 def ask_app(request):
     with socket.socket(socket.AF_UNIX) as s, s.makefile("rwb") as f:
         s.connect(SOCK)
@@ -234,9 +244,10 @@ class Ears:
 
     def __init__(self, app):
         self.app = app
-        self.p = None
+        self.vad = None  # set once the speech model has loaded
         self.on = False
         self.speaking = False
+        self.p = self.thread = None
 
     def load(self):
         import sherpa_onnx
@@ -259,27 +270,49 @@ class Ears:
         return s.result.text.strip()
 
     def switch(self, on):
+        if self.vad is None or on == self.on:
+            return
         self.on = on
-        if on and self.p is None:
-            threading.Thread(target=self.run, daemon=True).start()
-        elif not on and self.p:
+        if on:
+            self.thread = threading.Thread(target=self.run, args=(self.thread,), daemon=True)
+            self.thread.start()
+        elif self.p:
             self.p.terminate()
 
-    def run(self):
+    def source(self):
+        """The chosen microphone, or the laptop's own. A Bluetooth one is never picked by itself, since
+        using it drops the headphones to call quality."""
+        found = self.found = microphones()
+        if self.app.settings.get("mic") in found:
+            return self.app.settings["mic"]
+        return next((n for n, d in found.items() if "Digital Microphone" in d), None) or next(
+            (n for n in found if n.startswith("alsa_input.")), None)
+
+    def run(self, before):
         import numpy as np
+        if before:
+            before.join()
+        mine = threading.current_thread()
         command = ["pw-record", "--raw", "--rate", str(self.RATE), "--channels", "1", "--format", "s16",
                    "--latency", "40ms"]
-        if os.environ.get("PILOT_MIC"):
-            command += ["--target", os.environ["PILOT_MIC"]]
+        source = os.environ.get("PILOT_MIC") or self.source()
+        if source:
+            command += ["--target", source]
         self.p = p = subprocess.Popen(command + ["-"], stdout=subprocess.PIPE)
         heard, drawn = np.zeros(0, np.float32), 0
+        loudest, chunks = 0, 0
         self.vad.reset()
-        while self.on:
+        while self.on and self.thread is mine:
             data = p.stdout.read(1024)
             if len(data) < 1024:
                 break
             chunk = np.frombuffer(data, np.int16).astype(np.float32) / 32768
-            self.app.level(float(np.sqrt((chunk ** 2).mean())))
+            level = float(np.sqrt((chunk ** 2).mean()))
+            self.app.level(level)
+            loudest, chunks = max(loudest, level), chunks + 1
+            if chunks == 250 and loudest < 0.0015:  # 8 seconds
+                log(f"silent microphone, loudest {loudest:.5f}")
+                self.app.show("This microphone is silent. Pick another from the ⋮ menu.")
             self.vad.accept_waveform(chunk)
             heard = np.concatenate([heard, chunk])
             if self.vad.is_speech_detected():
@@ -303,7 +336,7 @@ class Ears:
         p.terminate()
         p.wait()
         self.p, self.speaking = None, False
-        if self.on:
+        if self.on and self.thread is mine:
             self.on = False
             self.app.show("The microphone stopped. Click the mic to try again.")
 
@@ -312,9 +345,11 @@ class App:
     def __init__(self):
         from bar import Bar, installed_apps
         try:
-            self.model = json.loads(SETTINGS.read_text())["model"]
-            MODELS[self.model]
-        except (OSError, ValueError, KeyError):
+            self.settings = json.loads(SETTINGS.read_text())
+        except (OSError, ValueError):
+            self.settings = {}
+        self.model = self.settings.get("model")
+        if self.model not in MODELS:
             self.model = "Sonnet"
         self.apps = installed_apps()
         self.busy = False  # Claude is working on an instruction
@@ -583,10 +618,20 @@ class App:
             self.mic(True)
         return {"busy": self.busy, "listening": self.ears.on, "shown": self.bar.shown}
 
+    def save(self, **changes):
+        self.settings.update(changes)
+        SETTINGS.parent.mkdir(exist_ok=True)
+        SETTINGS.write_text(json.dumps(self.settings))
+
+    def choose_mic(self, name):
+        self.save(mic=name)
+        self.mic(False)
+        self.mic(True)
+        self.show("Listening")
+
     def choose(self, model):
         self.model = model
-        SETTINGS.parent.mkdir(exist_ok=True)
-        SETTINGS.write_text(json.dumps({"model": model}))
+        self.save(model=model)
         self.halt()
         self.brain.start()
         self.show(f"Using {model}")
