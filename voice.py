@@ -35,6 +35,7 @@ class Voice:
                 unicode_indexer=part("unicode_indexer"), voice_style=part("voice")), num_threads=4)))
         self.how = s.GenerationConfig()
         self.how.num_steps, self.how.speed, self.how.extra = 5, 1.15, {"lang": "en"}
+        self.how.sid = 5  # voices 5 to 9 are male
 
     def say(self, words):
         self.hush()
