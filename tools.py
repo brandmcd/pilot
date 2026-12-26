@@ -38,7 +38,7 @@ TOOLS = [
 def run(name, args):
     with socket.socket(socket.AF_UNIX) as s, s.makefile("rwb") as f:
         s.connect(SOCK)
-        f.write(json.dumps({"tool": name, "args": args}).encode() + b"\n")
+        f.write(json.dumps({"tool": name, "args": args, "session": os.environ["PILOT_SESSION"]}).encode() + b"\n")
         f.flush()
         return {"content": json.loads(f.readline())}
 

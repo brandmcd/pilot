@@ -22,7 +22,7 @@ del os.environ["GDK_BACKEND"]  # GTK has connected by now, and apps Pilot opens 
 CSS = b"""
 .pilot { background: #202124; border: 1px solid #4a4d52; border-radius: 14px; }
 .pilot label { color: #f3f3f1; font-size: 14px; }
-.pilot .you { color: #a9adb3; font-size: 12px; }
+.pilot .you { color: #c2c6cb; font-size: 13px; }
 .pilot button { background: transparent; border: none; box-shadow: none; padding: 6px; border-radius: 8px;
   color: #d5d7da; -gtk-icon-shadow: none; text-shadow: none; min-width: 20px; min-height: 20px; }
 .pilot button:hover { background: #35373b; }
@@ -84,10 +84,13 @@ class Bar:
         self.dot.connect("draw", self.draw_dot)
         row.pack_start(self.dot, False, False, 4)
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
-        self.you, self.reply = self.words(2), self.words(9)
+        self.you, self.reply = self.words(2), self.words(500)
         self.you.get_style_context().add_class("you")
         column.add(self.you)
-        column.add(self.reply)
+        self.replies = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                          max_content_height=220)
+        self.replies.add(self.reply)
+        column.add(self.replies)
         row.pack_start(column, True, True, 4)
         self.mic = self.button(row, "microphone-sensitivity-high-symbolic", "Mute", self.flip_mic)
         self.button(row, "input-keyboard-symbolic", "Type instead", self.open_entry)
@@ -109,6 +112,10 @@ class Bar:
         self.you.hide()
         self.window.show()
         GLib.timeout_add(80, self.tick)
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        saver = "org.gnome.ScreenSaver"
+        bus.signal_subscribe(saver, saver, "ActiveChanged", "/org/gnome/ScreenSaver", None, 0,
+                             lambda *args: app.screen_lock(args[5].unpack()[0]))
 
     def make_window(self, focus=False):
         # GNOME does not manage popup windows, so clicking one leaves focus where it was.
@@ -126,7 +133,7 @@ class Bar:
     def words(self, lines):
         return Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=lines,
                          ellipsize=Pango.EllipsizeMode.NONE if lines > 9 else Pango.EllipsizeMode.END,
-                         width_chars=30, max_width_chars=34)
+                         width_chars=30, max_width_chars=30)
 
     def button(self, row, icon, tip, action):
         b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
@@ -177,6 +184,11 @@ class Bar:
         if words is not None:
             self.shown = words
             self.reply.set_text(words)
+            width = self.reply.get_allocated_width()
+            if width > 1:
+                height = self.reply.get_preferred_height_for_width(width).natural_height
+                self.replies.set_min_content_height(min(height, 220))
+            self.replies.get_vadjustment().set_value(0)
         self.refresh()
 
     def refresh(self):
@@ -245,26 +257,39 @@ class Bar:
 
     def close_card(self):
         self.card.hide()
+        if self.app.busy and self.shown == "Waiting for your click":
+            self.show_words("Working", None)
 
     # Called from other threads
 
     def passable(self, on):
         """Let clicks fall through the bar while Claude acts. Waits until it has taken effect."""
         done = threading.Event()
+        blocked = False
 
         def change():
+            nonlocal blocked
+            if on and (self.typing.get_visible() or self.card.get_visible()):
+                blocked = True
+                done.set()
+                return
             for w in (self.window, self.typing):
                 w.input_shape_combine_region(cairo.Region() if on else None)
             Gdk.Display.get_default().sync()
             done.set()
         self.later(change)
-        done.wait(2)
+        if not done.wait(2) and on:
+            raise RuntimeError("Pilot is not responding. No input sent.")
+        if blocked:
+            raise RuntimeError("Waiting for Brandon to finish typing. No input sent.")
 
-    def launch(self, info):
+    def launch(self, info, turn):
         def go():
             context = Gdk.Display.get_default().get_app_launch_context()
             context.set_timestamp(Gdk.CURRENT_TIME)
-            info.launch([], context)
+            with self.app.state:
+                if turn is self.app.turn and not self.app.waiting and not self.app.ears.speaking:
+                    info.launch([], context)
         self.later(go)
 
     def ring(self, x, y, label):

@@ -5,6 +5,8 @@ Talk to an Ubuntu (GNOME, Wayland) laptop and it does what you ask, in the style
 - Speak at any time. A correction during a task reaches Claude before its next action.
 - Say "stop", click the stop button, press the shortcut, or touch the mouse or keyboard while it acts.
 - Sending, buying, deleting and similar steps wait for a click on Allow. Claude is instructed to ask first; the app cannot tell on its own which clicks are risky.
+- Scroll over a long reply to read the rest.
+- Locking the screen stops the task and mutes Pilot. Click the mic after unlocking.
 - Say "close Pilot" to quit. The microphone turns off after 10 quiet minutes.
 
 ## How it works
@@ -24,3 +26,5 @@ Speech becomes text on the laptop (Parakeet 110M and Silero VAD, through sherpa-
 ## Testing
 
 `test/go.sh` runs a separate copy in an invisible GNOME desktop on the laptop, with a virtual microphone fed by `c1.wav` to `c4.wav`. It does not touch the real screen or the installed copy. Real key presses still trip the takeover check there, so `t start` turns that check off; use `FORCE= t start` to turn it on.
+
+Run `python3 -m unittest discover -s test` from the repo to check stop, approval and failure handling without a desktop.
