@@ -9,15 +9,18 @@ pilot quit     close it
 pilot status   print what it is doing
 
 Everything runs on this laptop except the model. Speech is transcribed here and never saved. After
-each instruction, the text and screenshots go to Claude through Claude Code's own sign-in.
+each instruction, the text and screenshots go to Claude through Claude Code's own sign-in, or to a GPT
+model through the ChatGPT app's.
 """
 import base64
+import difflib
 import io
 import json
 import os
 import re
 import secrets
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -30,7 +33,9 @@ HOME = Path(__file__).resolve().parent
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
 SOCK = os.environ.get("PILOT_SOCK") or str(RUN / "pilot.sock")
 SETTINGS = Path(os.environ.get("PILOT_SETTINGS") or Path.home() / ".config/pilot.json")
-MODELS = {"Sonnet": "sonnet", "Opus": "opus", "Haiku": "haiku"}
+CODEX = shutil.which("codex") or "/usr/lib/chatgpt/resources/codex"  # inside OpenAI's ChatGPT app
+MODELS = {"sonnet": "Claude Sonnet", "opus": "Claude Opus", "fable": "Claude Fable", "haiku": "Claude Haiku",
+          "gpt-6.1-terra": "GPT-6.1 Terra"}  # the other GPT models are added once Codex lists them
 STOP = {"stop", "stop it", "stop that", "stop stop", "stop pilot", "pilot stop", "cancel", "cancel that",
         "wait", "wait stop", "hold on", "halt", "never mind", "nevermind"}
 CLOSE = {"close pilot", "quit pilot", "goodbye pilot", "bye pilot", "pilot close", "exit pilot"}
@@ -81,6 +86,11 @@ def microphones():
         if p.get("media.class") == "Audio/Source":
             found[p["node.name"]] = p.get("node.description", p["node.name"])
     return found
+
+
+def pcm(samples):
+    import numpy as np
+    return (np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes()
 
 
 def ask_app(request):
@@ -176,28 +186,35 @@ class Brain:
         self.p = None
         self.session = None
         self.images = 0
+        self.fresh = True  # nothing has been said in this conversation yet
+
+    def begin(self):
+        """Clear the last conversation and return the work folder and the tools for a new one."""
+        self.quit()
+        self.images, self.fresh = 0, True
+        self.session = secrets.token_hex(16)
+        work = HOME / "empty"
+        work.mkdir(exist_ok=True)
+        return work, {"command": "/usr/bin/python3", "args": [str(HOME / "tools.py")],
+                      "env": {"PILOT_SOCK": SOCK, "PILOT_SESSION": self.session}}
 
     def start(self):
-        self.quit()
+        work, tools = self.begin()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
         env.update(ENABLE_TOOL_SEARCH="false", MCP_TOOL_TIMEOUT="600000",
                    PATH=f"{Path.home()}/.local/bin:{env.get('PATH', '/usr/bin:/bin')}")
-        self.session = secrets.token_hex(16)
-        servers = {"mcpServers": {"pilot": {"command": "/usr/bin/python3", "args": [str(HOME / "tools.py")],
-                                            "env": {"PILOT_SOCK": SOCK, "PILOT_SESSION": self.session}}}}
-        work = HOME / "empty"
-        work.mkdir(exist_ok=True)
         self.p = subprocess.Popen(
             ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-             "--include-partial-messages", "--model", MODELS[self.app.model], "--effort", "low",
+             "--include-partial-messages", "--model", self.app.model, "--effort", "low",
              "--no-session-persistence", "--setting-sources", "", "--tools", "", "--strict-mcp-config",
-             "--mcp-config", json.dumps(servers), "--allowedTools", "mcp__pilot", "--permission-mode", "dontAsk",
-             "--system-prompt", PROMPT + ", ".join(sorted(self.app.apps))],
+             "--mcp-config", json.dumps({"mcpServers": {"pilot": tools}}), "--allowedTools", "mcp__pilot", "--permission-mode", "dontAsk",
+             "--system-prompt", self.app.prompt],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=work, env=env, text=True)
-        self.images = 0
         threading.Thread(target=self.read, args=(self.p,), daemon=True).start()
 
-    def send(self, p, content):
+    def send(self, p, words, jpeg):
+        content = [text(words), {"type": "image", "source": {
+            "type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}}]
         message = {"type": "user", "message": {"role": "user", "content": content}}
         p.stdin.write(json.dumps(message) + "\n")
         p.stdin.flush()
@@ -237,6 +254,165 @@ class Brain:
         if p and p.poll() is None:
             p.terminate()
             threading.Timer(2, p.kill).start()
+
+
+class CodexBrain(Brain):
+    """The same for GPT models, through Codex's app server. Its shell, browser and plugins are off."""
+
+    OFF = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "browser_use_external", "computer_use",
+           "image_generation", "multi_agent", "memories", "hooks", "goals")
+
+    def start(self):
+        work, tools = self.begin()
+        off = [part for name in self.OFF for part in ("--disable", name)]
+        self.p = p = subprocess.Popen([CODEX, "app-server", "--listen", "stdio://", "-c", "mcp_servers={}", *off],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      cwd=work, text=True)
+        self.thread = None
+        self.ready = threading.Event()
+        threading.Thread(target=self.read, args=(p, self.ready), daemon=True).start()
+        self.call(p, "initialize", clientInfo={"name": "pilot", "version": "1"},
+                  capabilities={"experimentalApi": True})
+        self.call(p, "initialized")
+        self.call(p, "model/list", limit=100)
+        self.call(p, "thread/start", cwd=str(work), model=self.app.model, baseInstructions=self.app.prompt,
+                  approvalPolicy="never", sandbox="read-only", ephemeral=True,
+                  config={"mcp_servers": {"pilot": {**tools, "tool_timeout_sec": 600,
+                                                    "default_tools_approval_mode": "approve"}}})
+
+    def call(self, p, method, **params):
+        # The method name doubles as the request id, since each is sent once at a time.
+        message = {"method": method, "params": params}
+        if method != "initialized":
+            message["id"] = method
+        p.stdin.write(json.dumps(message) + "\n")
+        p.stdin.flush()
+
+    def send(self, p, words, jpeg):
+        if not self.ready.wait(20) or not self.thread:
+            raise RuntimeError("Codex did not start. Check that the ChatGPT app is signed in.")
+        image = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
+        self.call(p, "turn/start", threadId=self.thread, model=self.app.model, effort="low", serviceTier="priority",
+                  input=[{"type": "text", "text": words}, {"type": "image", "url": image}])
+
+    def read(self, p, ready):
+        said = problem = ""
+        for line in p.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            with self.app.state:
+                if p is not self.p:
+                    return
+                method, data = event.get("method"), event.get("params") or {}
+                if method is None and event.get("id") == "model/list" and "result" in event:
+                    for m in event["result"]["data"]:
+                        MODELS[m["model"]] = m["displayName"]
+                elif method is None and event.get("id") == "thread/start":
+                    self.thread = event.get("result", {}).get("thread", {}).get("id")
+                    ready.set()
+                elif method is None and "error" in event:
+                    log("codex error", event["id"])
+                    if event["id"] == "turn/start":
+                        self.app.finished("Codex refused: " + event["error"]["message"][:200])
+                elif method == "item/started" and data["item"]["type"] == "agentMessage":
+                    said = ""
+                elif method == "item/agentMessage/delta":
+                    said += data["delta"]
+                    self.app.saying(said)
+                elif method == "error":
+                    problem = data.get("error", {}).get("message", "")
+                elif method == "turn/completed":
+                    if data["turn"]["status"] == "completed":
+                        problem = ""
+                    self.app.finished("Codex reported a problem: " + problem[:200] if problem else said)
+                    said = problem = ""
+        ready.set()
+        with self.app.state:
+            if p is self.p:
+                log("codex exited", p.poll())
+                self.quit()
+                self.app.finished("Codex closed. Check that the ChatGPT app is signed in.")
+
+
+class Voice:
+    """Speaks replies with a local model, and recognises its own words when the microphone hears them."""
+
+    def __init__(self, app):
+        self.app = app
+        self.model = self.p = None
+        self.turn = 0
+        self.saying, self.until = [], 0  # the words being spoken, and when their echo has faded
+        self.lock = threading.Lock()
+
+    def load(self):
+        import sherpa_onnx as s
+        folder = next((HOME / "models").glob("*supertonic*"))
+        part = lambda name: str(next(folder.glob(name + "*")))
+        self.model = s.OfflineTts(s.OfflineTtsConfig(model=s.OfflineTtsModelConfig(
+            supertonic=s.OfflineTtsSupertonicModelConfig(
+                duration_predictor=part("duration_predictor"), text_encoder=part("text_encoder"),
+                vector_estimator=part("vector_estimator"), vocoder=part("vocoder"), tts_json=part("tts"),
+                unicode_indexer=part("unicode_indexer"), voice_style=part("voice")), num_threads=4)))
+        self.how = s.GenerationConfig()
+        self.how.num_steps, self.how.speed, self.how.extra = 5, 1.15, {"lang": "en"}
+
+    def say(self, words):
+        self.hush()
+        if self.model and self.app.settings.get("voice", True):
+            threading.Thread(target=self.run, args=(words, self.turn), daemon=True).start()
+
+    def hush(self):
+        self.turn += 1
+        p = self.p
+        if p:
+            p.kill()
+            self.until = min(self.until, time.monotonic() + 0.7)
+
+    def run(self, words, turn):
+        words = re.sub(r"https?://\S+", "the link", re.sub(r"[*_`#]", "", words))
+        with self.lock:
+            if turn != self.turn:
+                return
+            begin = time.monotonic()
+            command = ["pw-play", "--raw", "--rate", str(self.model.sample_rate), "--channels", "1",
+                       "--format", "s16", "--latency", "60ms"]
+            if os.environ.get("PILOT_SPEAKER"):
+                command += ["--target", os.environ["PILOT_SPEAKER"]]
+            self.p = subprocess.Popen(command + ["-"], stdin=subprocess.PIPE)
+            self.saying, self.until = plain(words).split(), float("inf")
+            end = 0
+            try:
+                for part in re.split(r"(?<=[.!?;:])\s+", words):
+                    if turn != self.turn:
+                        break
+                    sound = self.model.generate(part, self.how)
+                    if not end:
+                        log(f"voice began after {time.monotonic() - begin:.2f} s")
+                    end = max(end, time.monotonic()) + len(sound.samples) / sound.sample_rate
+                    self.p.stdin.write(pcm(sound.samples))
+                    self.p.stdin.flush()
+                self.p.communicate()
+            except (OSError, ValueError):
+                pass  # hushed
+            finally:
+                p, self.p = self.p, None
+                p.kill()
+                p.wait()
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+                self.until = time.monotonic() + 1
+
+    def echo(self, words):
+        """Whether these words are mostly Pilot's own voice coming back through the microphone."""
+        heard = plain(words).split()
+        if time.monotonic() > self.until or not heard:
+            return False
+        known = [w for w in heard if difflib.get_close_matches(w, self.saying, 1, 0.7)]
+        return len(known) >= 0.6 * len(heard)
 
 
 class Ears:
@@ -376,10 +552,12 @@ class App:
             self.settings = json.loads(SETTINGS.read_text())
         except (OSError, ValueError):
             self.settings = {}
-        self.model = self.settings.get("model")
-        if self.model not in MODELS:
-            self.model = "Sonnet"
+        self.gpt = gpt = os.access(CODEX, os.X_OK) and (Path.home() / ".codex/auth.json").exists()
+        self.model = self.settings.get("model") or ""
+        if self.model.startswith("gpt-") and not gpt or not self.model.startswith("gpt-") and self.model not in MODELS:
+            self.model = "gpt-6.1-terra" if gpt else "sonnet"
         self.apps = installed_apps()
+        self.prompt = PROMPT + ", ".join(sorted(self.apps))
         self.busy = False  # Claude is working on an instruction
         self.turn = None
         self.closing = False
@@ -393,14 +571,27 @@ class App:
         self.last_active = self.last_touch = time.monotonic()
         self.state = threading.RLock()
         self.in_tool = False
-        self.desk, self.brain, self.ears = Desk(), Brain(self), Ears(self)
+        self.desk, self.ears, self.voice = Desk(), Ears(self), Voice(self)
+        self.brain = self.new_brain()
         self.bar = Bar(self)
 
+    def models(self):
+        return {m: label for m, label in MODELS.items() if self.gpt or not m.startswith("gpt-")}
+
+    def new_brain(self):
+        return (CodexBrain if self.model.startswith("gpt-") else Brain)(self)
+
+    def warm(self):
+        """Start the model before it is needed, so an instruction does not wait for it."""
+        with self.state:
+            if not self.closing and self.brain.p is None:
+                try:
+                    self.brain.start()
+                except OSError as e:
+                    log("the model did not start", repr(e))
+
     def begin(self):
-        try:
-            self.brain.start()
-        except OSError:
-            log("Claude did not start")
+        self.warm()
         self.show("Starting")
         threading.Thread(target=self.serve, args=(listen(),), daemon=True).start()
 
@@ -413,6 +604,10 @@ class App:
             self.mic(not os.environ.get("PILOT_MUTED"))
             if not self.busy:
                 self.show("Listening" if self.ears.on else "Ready")
+            try:
+                self.voice.load()
+            except Exception as e:
+                log("voice failed", repr(e))
         threading.Thread(target=ready, daemon=True).start()
 
     # What the bar shows
@@ -456,12 +651,20 @@ class App:
         self.last_active = time.monotonic()
 
     def hearing(self, words):
+        if self.voice.echo(words):
+            return
+        if len(plain(words).split()) > 1 or plain(words) in STOP:
+            self.voice.hush()
         self.bar.later(self.bar.show_words, None, words)
         if self.busy and not self.halted and plain(words) in STOP:
             self.halt()
 
     def heard(self, words):
+        if self.voice.echo(words):
+            return
         said = plain(words)
+        if said not in FILLER:
+            self.voice.hush()
         if self.discard_speech and said not in CLOSE:
             return
         if said in FILLER:
@@ -482,6 +685,7 @@ class App:
             if self.closing or self.locked:
                 return
             self.last_active = time.monotonic()
+            self.voice.hush()
             self.show(None, words)
             if self.approval:
                 self.decide(False, words)
@@ -496,31 +700,29 @@ class App:
                 threading.Thread(target=self.send, args=(words, self.turn), daemon=True).start()
 
     def send(self, words, turn):
+        said = words
         try:
             with self.state:
                 if turn is not self.turn:
                     return
                 if self.brain.p is None or self.brain.p.poll() is not None or self.brain.images > IMAGE_LIMIT:
                     self.brain.start()
+                if self.brain.fresh:
+                    self.brain.fresh = False
                     if self.recent:
                         words = "Earlier in this session:\n" + "\n".join(self.recent) + "\n\nNow: " + words
-                p = self.brain.p
-                self.recent = (self.recent + [f"Brandon: {words[-300:]}"])[-8:]
+                brain, p = self.brain, self.brain.p
+                self.recent = (self.recent + [f"Brandon: {said[-300:]}"])[-8:]
             jpeg = self.desk.ask([])[1]
             with self.state:
                 if turn is not self.turn:
                     return
-                content = [text(words), self.picture(jpeg)]
-            self.brain.send(p, content)
+                brain.images += 1
+            brain.send(p, words, jpeg)
         except (RuntimeError, OSError, ValueError) as e:
             with self.state:
                 if turn is self.turn:
                     self.finished(str(e) if isinstance(e, RuntimeError) else "Pilot could not start the task.")
-
-    def picture(self, jpeg):
-        self.brain.images += 1
-        return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                            "data": base64.b64encode(jpeg).decode()}}
 
     def finished(self, words):
         with self.state:
@@ -541,6 +743,7 @@ class App:
                 self.show(("Listening" if self.ears.on else "Muted") if words in ("", "-") else words)
                 if words not in ("", "-"):
                     self.recent.append(f"Pilot: {words[:300]}")
+                    self.voice.say(words)
             self.bar.later(self.bar.refresh)
             if more:
                 self.instruct(more)
@@ -548,6 +751,7 @@ class App:
     def halt(self, words="Stopped"):
         with self.state:
             self.discard_speech = self.ears.speaking
+            self.voice.hush()
             if not self.busy or self.halted:
                 return
             self.halted = True
@@ -557,6 +761,7 @@ class App:
             self.finished(None)
             self.show(words)
             log("halt")
+            threading.Thread(target=self.warm, daemon=True).start()
 
     def decide(self, allowed, said=None):
         with self.state:
@@ -672,6 +877,7 @@ class App:
             self.check(turn)
             self.approval = mine
             self.bar.later(self.bar.open_card, action)
+            self.voice.say("Click Allow if you want me to go ahead.")
         if not mine["event"].wait(180):
             self.decide(False)
             return [text("No answer in three minutes, so it is not approved. Stop and tell him.")]
@@ -733,13 +939,21 @@ class App:
             self.halt()
             self.brain.quit()
             self.model = model
+            self.brain = self.new_brain()
         self.save(model=model)
-        self.show(f"Using {model}")
+        self.warm()
+        self.show(f"Using {MODELS[model]}")
+
+    def speak(self, on):
+        self.save(voice=on)
+        self.voice.hush()
+        self.bar.later(self.bar.refresh)
 
     def quit(self):
         with self.state:
             self.closing = True
             self.halt()
+        self.voice.hush()
         self.ears.switch(False)
         self.desk.stop()
         self.brain.quit()

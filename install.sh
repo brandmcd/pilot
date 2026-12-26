@@ -8,6 +8,8 @@ cp pilot.svg ~/.local/share/icons/hicolor/scalable/apps/pilot.svg
 [ -x $D/venv/bin/python ] || ~/.local/bin/uv venv -q --python /usr/bin/python3 --system-site-packages $D/venv
 $D/venv/bin/python -c 'import sherpa_onnx' 2>/dev/null || ~/.local/bin/uv pip install -q --python $D/venv/bin/python sherpa-onnx==2.0.4
 cd $D/models
+V=sherpa-onnx-supertonic-tts-int8-2026-03-06
+[ -d $V ] || curl -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$V.tar.bz2 | tar xj
 B=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
 [ -f silero_vad.onnx ] || curl -fsSLO $B/silero_vad.onnx
 [ -d sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000-int8 ] || curl -fsSL $B/sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000-int8.tar.bz2 | tar xj

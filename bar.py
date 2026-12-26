@@ -93,6 +93,8 @@ class Bar:
         column.add(self.replies)
         row.pack_start(column, True, True, 4)
         self.mic = self.button(row, "microphone-sensitivity-high-symbolic", "Mute", self.flip_mic)
+        self.sound = self.button(row, "audio-volume-high-symbolic", "Stop speaking replies",
+                                 lambda: app.speak(not app.settings.get("voice", True)))
         self.button(row, "input-keyboard-symbolic", "Type instead", self.open_entry)
         self.stop = self.button(row, "media-playback-stop-symbolic", "Stop this task", lambda: app.halt())
         self.button(row, "view-more-symbolic", "Model and microphone", self.open_menu)
@@ -201,6 +203,12 @@ class Bar:
         self.mic.set_tooltip_text("Mute" if on else "Turn the microphone on")
         style = self.mic.get_style_context()
         (style.remove_class if on else style.add_class)("off")
+        voice = self.app.settings.get("voice", True)
+        self.sound.get_image().set_from_icon_name(
+            "audio-volume-high-symbolic" if voice else "audio-volume-muted-symbolic", Gtk.IconSize.BUTTON)
+        self.sound.set_tooltip_text("Stop speaking replies" if voice else "Speak replies")
+        style = self.sound.get_style_context()
+        (style.remove_class if voice else style.add_class)("off")
         self.stop.set_visible(self.app.busy)
 
     def tick(self):
@@ -231,9 +239,9 @@ class Bar:
 
     def open_menu(self):
         self.menu = Gtk.Menu()
-        for name in ("Sonnet", "Opus", "Haiku"):
-            item = Gtk.CheckMenuItem(label=name, active=name == self.app.model, draw_as_radio=True)
-            item.connect("activate", lambda _, n=name: self.app.choose(n))
+        for model, label in self.app.models().items():
+            item = Gtk.CheckMenuItem(label=label, active=model == self.app.model, draw_as_radio=True)
+            item.connect("activate", lambda _, m=model: self.app.choose(m))
             self.menu.add(item)
         self.menu.add(Gtk.SeparatorMenuItem())
         now = self.app.ears.source()

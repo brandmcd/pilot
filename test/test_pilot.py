@@ -8,7 +8,7 @@ import pilot
 
 class Races(unittest.TestCase):
     def setUp(self):
-        with patch.dict("sys.modules", bar=Mock()):
+        with patch.dict("sys.modules", bar=Mock(installed_apps=dict)):
             self.app = a = pilot.App()
         a.busy = True
         a.turn = object()
@@ -61,7 +61,7 @@ class Races(unittest.TestCase):
 
     def test_switch_while_busy(self):
         with patch.object(pilot, "SETTINGS"), patch.object(self.app, "brain"):
-            self.app.choose("Haiku")
+            self.app.choose("haiku")
         self.assertFalse(self.app.busy)
 
     def test_old_session(self):
