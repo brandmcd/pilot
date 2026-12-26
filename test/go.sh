@@ -1,8 +1,10 @@
 #!/bin/bash
 # Run from this box: copy the app and test scripts to a private test copy on the laptop, start the
 # invisible desktop if needed, run the given commands there, and bring screenshots back to ./shots.
-# Example: test/go.sh 't start; sleep 5; t say 1; t wait 20; t shot a; cat app.log'
+# Quit the app before the commands end, since the next run may belong to someone else.
+# Example: test/go.sh 't start; sleep 5; t say 1; t wait 20; t shot a; cat app.log; t cmd quit'
 cd "$(dirname "$0")/.." && mkdir -p test/shots
+exec 9>/tmp/pilot-lab.lock && flock 9  # one test at a time: they share the laptop and its test desktop
 L=~/.local/bin/lenovo
 tar c *.py test/*.sh test/*.py test/*.wav | $L 'mkdir -p /tmp/pilot-t/app && tar x -C /tmp/pilot-t/app && cd /tmp/pilot-t && cp app/test/* . && rm -f *.jpg
 ln -sfn ~/.local/share/pilot/models app/models
