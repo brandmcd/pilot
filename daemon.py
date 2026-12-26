@@ -29,7 +29,8 @@ IDLE_EXIT = 120  # seconds without a request before the session closes
 QUIET = 0.15  # the screen counts as settled after this long without a change
 ENCODE_AFTER = 0.025  # quiet enough to start encoding, past one frame at 60 a second
 SETTLE_MIN, SETTLE_NO_CHANGE, SETTLE_MAX = 0.2, 0.35, 1.0
-OPEN_QUIET, OPEN_NO_CHANGE, OPEN_MAX = 0.25, 1.5, 2.5  # the same for a window that is opening
+WINDOW_ROWS = 300
+OPEN_QUIET, OPEN_NO_CHANGE, OPEN_MAX = 0.25, 2, 3  # the same for a window that is opening
 THIN = 8  # pixel columns, enough for a cursor and a scrollbar
 CLICK_PAUSE = 0.01  # before, during and after each press; 0.03 before, tested with bench/reliable.py
 TAKEOVER = 1.5  # physical input this recent means Brandon is using the laptop
@@ -311,11 +312,18 @@ class Desktop:
             self.pause(0.005)
 
     def appear(self, start):
-        """Wait for a window that was just asked for to show up and hold still."""
-        while time.monotonic() - start < (OPEN_MAX if self.frame[1] > start else OPEN_NO_CHANGE):
-            if self.frame[1] > start and time.monotonic() - self.frame[1] >= OPEN_QUIET:
-                return
+        """Wait for a window that was just asked for to show up and hold still. Returns whether it did."""
+        old, shown, checked = self.frame[0], False, 0
+        while time.monotonic() - start < (OPEN_MAX if shown else OPEN_NO_CHANGE):
+            pixels, when, _ = self.frame
+            if not shown and when != checked:
+                checked, row = when, len(pixels) // self.height
+                # Pilot's own bar and the top panel change too, but cover fewer rows than a window.
+                shown = sum(old[i:i + row] != pixels[i:i + row] for i in range(0, len(pixels), row)) > WINDOW_ROWS
+            if shown and time.monotonic() - when >= OPEN_QUIET:
+                break
             self.pause(0.01)
+        return shown
 
     def run(self, actions, force, width=None, wait="settle"):
         """Carry out the actions. Returns None, or the reason it stopped early."""
@@ -340,7 +348,7 @@ class Desktop:
             self.watch = None
             self.release()
         if wait == "open":
-            self.appear(begin)
+            problem = None if self.appear(begin) else "no window appeared"
         elif steps and wait == "settle":
             self.settle(max(self.last_input, begin), width)
         else:

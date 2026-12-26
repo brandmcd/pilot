@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/.." && mkdir -p test/shots
 exec 9>/tmp/pilot-lab.lock && flock 9  # one test at a time: they share the laptop and its test desktop
 L=~/.local/bin/lenovo
-tar c *.py test/*.sh test/*.py test/*.wav | $L 'mkdir -p /tmp/pilot-t/app && tar x -C /tmp/pilot-t/app && cd /tmp/pilot-t && cp app/test/* . && rm -f *.jpg
+tar c *.py bench/spoken.py test/*.sh test/*.py test/*.wav | $L 'mkdir -p /tmp/pilot-t/app && tar x -C /tmp/pilot-t/app && cd /tmp/pilot-t && cp app/test/* . && rm -f *.jpg
 ln -sfn ~/.local/share/pilot/models app/models
 systemctl --user is-active -q pilot-testdesk || { systemd-run --user --collect -q --unit pilot-testdesk bash /tmp/pilot-t/desk.sh; sleep 6; }'
 timeout ${T:-70} $L "cd /tmp/pilot-t; t() { bash t.sh \"\$@\"; }; $1"

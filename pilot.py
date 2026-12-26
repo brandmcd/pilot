@@ -277,10 +277,10 @@ class App:
                 known = match(words, self.apps)
                 self.show(known[1] if known else "Working")
                 threading.Thread(target=self.do_known if known else self.send,
-                                 args=(*known, self.turn) if known else (words, self.turn), daemon=True).start()
+                                 args=(*known, words, self.turn) if known else (words, self.turn), daemon=True).start()
 
-    def do_known(self, steps, reply, turn):
-        """Carry out a simple command without the model."""
+    def do_known(self, steps, reply, words, turn):
+        """Carry out a simple command without the model, or pass it on if an app does not open."""
         try:
             for n, (kind, what) in enumerate(steps):
                 if kind == "act":
@@ -289,7 +289,8 @@ class App:
                 else:
                     self.launch(turn, what)
                     if n + 1 < len(steps):
-                        self.opened(what)  # the next step needs the window
+                        if self.opened(what)[0]:  # the next step needs the window
+                            return self.send(words, turn)
         except (RuntimeError, ValueError, OSError) as e:
             reply = str(e)
         with self.state:
@@ -488,18 +489,18 @@ class App:
 
     def do_open(self, turn, target):
         self.launch(turn, target)
-        jpeg = self.opened(target)
+        jpeg = self.opened(target)[1]
         self.check(turn)
         return [self.seen(jpeg)]
 
     def opened(self, target):
-        """Wait for what launch() opened to show, and return the screen."""
+        """Wait for what launch() opened to show. Returns what went wrong, or None, and the screen."""
         try:
             self.bar.still = True
             if "://" in target:
                 time.sleep(1.2)  # a page changes the screen several times while it loads
-                return self.desk.ask([])[1]
-            return self.desk.ask([], wait="open")[1]
+                return self.desk.ask([])
+            return self.desk.ask([], wait="open")
         finally:
             self.bar.still = False
 

@@ -2,7 +2,7 @@
 . /tmp/pilot-t/env
 export PILOT_SETTINGS=/tmp/pilot-t/pilot.json DISPLAY=:2 XAUTHORITY=$(ls -t /tmp/pilot-t/run/.mutter-Xwaylandauth.* | head -1) PATH=$HOME/.local/bin:$PATH
 export PILOT_FORCE=${FORCE-1} PILOT_MIC=pilot_mic PILOT_SPEAKER=${SPK-pilot_test} PILOT_SOCK=/tmp/pilot-t/run/pilot.sock PYTHONUNBUFFERED=1
-P=/tmp/pilot-t/app; V=$HOME/.local/share/pilot/venv/bin/python; cd /tmp/pilot-t
+P=${APP-/tmp/pilot-t/app}; V=$HOME/.local/share/pilot/venv/bin/python; cd /tmp/pilot-t
 case $1 in
  start) pw-cli ls Node | grep -q pilot_mic || setsid pw-loopback --capture-props='media.class=Audio/Sink node.name=pilot_test priority.session=1' --playback-props='media.class=Audio/Source node.name=pilot_mic priority.session=1' >/dev/null 2>&1 </dev/null &
    sleep 1; pw-cli ls Node | grep -q pilot_mic || { echo no virtual mic; exit 1; }
