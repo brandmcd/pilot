@@ -121,8 +121,15 @@ class CodexBrain(Brain):
     DIRECT = {"tool_mode": "direct", "multi_agent_version": None, "supports_search_tool": False,
               "experimental_supported_tools": [], "apply_patch_tool_type": None, "shell_type": "disabled"}
 
+    made = None  # catalog()'s answer. Asking Codex takes a while, so Pilot does it once.
+
     def catalog(self):
-        """Flags that give Codex its own model list, changed to call tools directly. Made new at each start."""
+        """Flags that give Codex its own model list, changed to call tools directly."""
+        if CodexBrain.made is None:
+            CodexBrain.made = self.make_catalog()
+        return CodexBrain.made
+
+    def make_catalog(self):
         try:
             out = subprocess.run([CODEX, "debug", "models"], capture_output=True, text=True, timeout=10).stdout
             data = json.loads(out)

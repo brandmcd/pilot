@@ -50,18 +50,18 @@ POSITIVE = {
     "next tab": keys("ctrl+tab"), "Switch to the next tab.": keys("ctrl+tab"),
     "previous tab": keys("ctrl+shift+tab"), "go to the previous tab": keys("ctrl+shift+tab"),
     "new tab": keys("ctrl+t"), "open a new tab": keys("ctrl+t"), "reopen closed tab": keys("ctrl+shift+t"),
-    "reopen the last closed tab": keys("ctrl+shift+t"), "go back": keys("alt+left"), "back": keys("alt+left"),
+    "reopen the last closed tab": keys("ctrl+shift+t"), "go back": keys("alt+left"),
     "go forward": keys("alt+right"), "reload": keys("ctrl+r"), "refresh the page": keys("ctrl+r"),
     "zoom in": keys("ctrl+equal"), "zoom out twice": keys("ctrl+minus", "ctrl+minus"),
     "reset zoom": keys("ctrl+0"), "undo": keys("ctrl+z"), "Undo that.": keys("ctrl+z"),
     "redo": keys("ctrl+shift+z"), "paste": keys("ctrl+v"),
-    "paste it here": keys("ctrl+v"), "select all": keys("ctrl+a"), "save": keys("ctrl+s"),
-    "save the file": keys("ctrl+s"), "find": keys("ctrl+f"), "search in this page": keys("ctrl+f"),
+    "paste it here": keys("ctrl+v"), "select all": keys("ctrl+a"),
+ "search in this page": keys("ctrl+f"),
     "new tab, then paste": keys("ctrl+t", "ctrl+v"),
     "press escape": keys("escape"), "Press Control T.": keys("ctrl+t"), "press ctrl+l": keys("ctrl+l"),
     "press control shift t": keys("ctrl+shift+t"), "hit tab": keys("tab"), "press the down arrow": keys("down"),
     "press alt tab": keys("alt+tab"), "press control plus": keys("ctrl+equal"),
-    "press Ctrl-C": keys("ctrl+c"), "press F5": keys("F5"), "press tab three times": None,
+    "press F5": keys("F5"), "press tab three times": None,
     "type hello": typed("hello"), "Type hello world.": typed("hello world"),
     "type see you at five": typed("see you at five"), 'type "the end."': typed("the end."),
     "type salt and pepper": typed("salt and pepper"), "type in Brandon McDonald": typed("Brandon McDonald"),
@@ -79,13 +79,12 @@ POSITIVE = {
     "visit dasc dot brandmcd dot com": web("dasc.brandmcd.com"), "open chief delphi": web("www.chiefdelphi.com"),
     "search the web for cheap flights": search("cheap flights"),
     "Search Google for cats and dogs.": search("cats and dogs"),
-    "google the weather in Ann Arbor": search("the weather in Ann Arbor"),
     "look up control barrier functions online": search("control barrier functions"),
     "minimize": keys("super+h"), "maximize the window": keys("super+up"), "full screen": keys("F11"),
     "exit full screen": keys("F11"), "switch window": keys("alt+tab"),
     "volume up": keys("AudioRaiseVolume"), "turn the volume down": keys("AudioLowerVolume"),
     "volume up 3 times": keys(*["AudioRaiseVolume"] * 3), 
-    "pause": keys("AudioPlay"), "pause the music": keys("AudioPlay"), "next song": keys("AudioNext"),
+    "pause the music": keys("AudioPlay"), "next song": keys("AudioNext"),
     "previous track": keys("AudioPrev"),
     "open calculator and type 5 plus 5": app("Calculator") + typed("5+5"),
     "Open the calculator, then type five times three.": app("Calculator") + typed("5*3"),
@@ -96,6 +95,23 @@ POSITIVE = {
 }
 
 NEGATIVE = """
+back
+play
+pause
+find
+save
+save it
+save the file
+press control c
+press control j
+press control s
+paste and press control j
+google the weather in Ann Arbor
+Google just announced a new model
+type two diabetes runs in my family
+open a new tab and type hello
+switch window and type hello
+undo and open the calculator
 press enter
 press return
 hit enter

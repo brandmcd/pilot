@@ -60,6 +60,11 @@ Rules:
 Installed apps: """
 
 
+def same(a, b):
+    """Whether two transcripts say the same. Unlike plain(), this keeps digits."""
+    return re.findall(r"\w+", a.lower()) == re.findall(r"\w+", b.lower())
+
+
 def scroll(steps):
     """The notches, if these steps only scroll."""
     kind, what = steps[0]
@@ -157,6 +162,8 @@ class App:
             if self.closing or (on and self.locked):
                 return
             self.last_active = time.monotonic()
+            if not on and self.unsure():
+                self.halt()  # muted in the middle of an instruction
             self.ears.switch(on)
         self.bar.later(self.bar.refresh)
 
@@ -185,8 +192,11 @@ class App:
 
     def wake(self):
         """Open the screen session while he is still talking, so it is ready when he finishes."""
+        def check():
+            if self.locked or self.closing:
+                raise RuntimeError
         try:
-            self.desk.ask([])
+            self.desk.ask([], check)
         except (RuntimeError, OSError, ValueError):
             pass  # the instruction itself will report it
 
@@ -217,7 +227,7 @@ class App:
     def went_on(self, guess, words):
         """The whole phrase, after early() began with part of it. Returns what is still to do."""
         before, steps = guess
-        if plain(words) == plain(before):
+        if same(words, before):
             return None
         if not steps:
             if not self.busy:
@@ -232,6 +242,9 @@ class App:
         if now and scroll(steps) and scroll(now[0]):
             left = scroll(now[0]) - scroll(steps)
             return f"scroll {'down' if left > 0 else 'up'} {abs(left)} notches" if left else None
+        if now and steps[0][0] == "open" and now[0][0] == steps[0]:
+            # The line break keeps this away from match(), so the app is not opened again.
+            return f"{words}\n(Pilot has already opened {steps[0][1]}. Check the screen and do the rest.)"
         return words
 
     def heard(self, words):
@@ -282,17 +295,21 @@ class App:
                                  args=(*known, words, self.turn) if known else (words, self.turn), daemon=True).start()
 
     def do_known(self, steps, reply, words, turn):
-        """Carry out a simple command without the model, or pass it on if an app does not open."""
+        """Carry out a simple command without the model. After opening an app, the model does the rest."""
         try:
             for n, (kind, what) in enumerate(steps):
+                self.check(turn)
                 if kind == "act":
                     self.rest()
                     self.do_act(turn, what, "none")
                 else:
                     self.launch(turn, what)
-                    if n + 1 < len(steps):
-                        if self.opened(what, 5)[0]:  # the next step needs the window
-                            return self.send(words, turn)
+                    if any(kind == "act" for kind, _ in steps[n + 1:]):
+                        # Only the model can see whether the right window has the focus.
+                        self.opened(turn, what, 5)
+                        done = ", ".join(name for _, name in steps[:n + 1])
+                        return self.send(f"{words}\n(Pilot has already opened {done}. Check the screen and do the "
+                                         "rest.)", turn)
         except (RuntimeError, ValueError, OSError) as e:
             reply = str(e)
         with self.state:
@@ -328,7 +345,7 @@ class App:
         with self.state:
             if not self.busy:
                 return
-            if self.guess and not self.guess[1] and self.ears.speaking and not self.halted:
+            if self.unsure() and self.ears.speaking and not self.halted:
                 # He may not have finished talking, so an answer has to wait.
                 return threading.Thread(target=self.hold, args=(words, aloud, self.turn), daemon=True).start()
             log("finished")
@@ -384,9 +401,13 @@ class App:
 
     # Tools, called by Claude through tools.py
 
+    def unsure(self):
+        """Whether the model is working on an instruction he may not have finished."""
+        return self.guess and not self.guess[1]
+
     def interrupted(self):
         """Whether he has said something since. A simple command begun in his pause does not wait for that."""
-        return self.waiting or self.ears.speaking and not (self.guess and self.guess[1])
+        return self.waiting or self.unsure() or self.ears.speaking and not self.guess
 
     def check(self, turn):
         with self.state:
@@ -424,7 +445,7 @@ class App:
             if name in ("act", "open", "confirm"):
                 if name == "act":
                     self.rest()
-                while self.ears.speaking and turn is self.turn:
+                while (self.ears.speaking or self.unsure()) and turn is self.turn:
                     time.sleep(0.03)
                 self.check(turn)
                 return getattr(self, "do_" + name)(turn, **args)
@@ -494,23 +515,23 @@ class App:
 
     def do_open(self, turn, target):
         self.launch(turn, target)
-        jpeg = self.opened(target)[1]
+        jpeg = self.opened(turn, target)[1]
         self.check(turn)
         return [self.seen(jpeg)]
 
-    def opened(self, target, patience=2):
+    def opened(self, turn, target, patience=2):
         """Wait for what launch() opened to show. Returns what went wrong, or None, and the screen."""
         try:
             self.bar.still = True
             if "://" in target:
                 time.sleep(1.2)  # a page changes the screen several times while it loads
-                return self.desk.ask([])
-            return self.desk.ask([], wait="open", patience=patience)
+                return self.desk.ask([], lambda: self.check(turn))
+            return self.desk.ask([], lambda: self.check(turn), wait="open", patience=patience)
         finally:
             self.bar.still = False
 
     def do_point(self, x, y, label=""):
-        self.bar.later(self.bar.ring, float(x), float(y), label)
+        self.bar.later(self.bar.ring, *self.desk.to_screen(float(x), float(y)), label)
         return [text("Shown for six seconds.")]
 
     def do_confirm(self, turn, action):

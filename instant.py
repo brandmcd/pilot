@@ -20,7 +20,8 @@ SUFFIX = re.compile(
 # Politeness after typed or searched text only counts when a comma sets it apart
 LITERAL_SUFFIX = re.compile(r",\s*(?:please|thanks|thank you|pilot)[.!?]*$", re.I)
 
-# Copy, mute and resume are left out: Ctrl+C interrupts a terminal, and the others may mean Pilot itself.
+# Copy, save, mute and resume are left out: Ctrl+C interrupts a terminal, saving overwrites a file, and the
+# others may mean Pilot itself. Ctrl+J is Enter in a terminal.
 # Fixed phrases: pattern, key combo, reply. "N times" may follow those marked repeatable.
 KEYS = [(re.compile(p), key, reply, many) for p, key, reply, many in [
     (r"(?:(?:go|switch|move) to (?:the )?)?next tab", "ctrl+tab", "Next tab", True),
@@ -39,7 +40,6 @@ KEYS = [(re.compile(p), key, reply, many) for p, key, reply, many in [
     (r"redo(?: that| it| this)?", "ctrl+shift+z", "Redone", True),
     (r"paste(?: that| it| this)?(?: here)?", "ctrl+v", "Pasted", False),
     (r"select (?:all|everything)", "ctrl+a", "Selected all", False),
-    (r"save(?: that| it| this)?(?: (?:the |this )?(?:file|document))?", "ctrl+s", "Saved", False),
     (r"find|(?:find|search) (?:on|in) (?:the |this )?page|open (?:the )?find(?: bar)?", "ctrl+f", "Find", False),
     (r"page down", "pagedown", "Page down", True),
     (r"page up", "pageup", "Page up", True),
@@ -83,7 +83,7 @@ SAFE = {"escape", "tab", "shift+tab", "up", "down", "left", "right", "pageup", "
         "F5", "F11", "super", "alt+tab", "alt+left", "alt+right", "super+up", "super+down", "super+left",
         "super+right", "super+h", "ctrl+tab", "ctrl+shift+tab", "ctrl+shift+t", "ctrl+shift+z",
         "ctrl+shift+n", "ctrl+home", "ctrl+end",
-        *("ctrl+" + k for k in "a c v z y f s t n l r k p h j 0 equal minus".split())}
+        *("ctrl+" + k for k in "a v z y f t n l r k p h 0 equal minus".split())}
 
 SITES = {
     "youtube": "www.youtube.com", "gmail": "mail.google.com", "google": "www.google.com",
@@ -116,7 +116,7 @@ COMMAND = (r"(?:press|hit|send|submit|enter|open|launch|copy|paste|select|save|c
 THEN_COMMAND = re.compile(rf"(?:\b(?:and|then)\b|[,;.])\s*(?:then )?{COMMAND}\b", re.I)
 # Typed text that describes what to write, spells out symbols or says where to put it
 NOT_LITERAL = re.compile(
-    r"^(?:a|an|the|my|me|your|our|his|her|their|this|that|these|those|some|something|it|him|them|another|"
+    r"^(?:of|one|two|1|2|a|an|the|my|me|your|our|his|her|their|this|that|these|those|some|something|it|him|them|another|"
     r"into|inside|on|out|up|what|whatever)\b|"
     r"\b(?:password|passcode|pin|cvv|card number|slash|dot|dash|hyphen|underscore|hashtag|comma|period|colon|"
     r"semicolon|question mark|exclamation|new ?line|at sign|all caps|capital|press|enter|return|send|submit|"
@@ -296,7 +296,7 @@ def typing(said, after):
 def searching(said):
     m = re.fullmatch(
         r"(?:(?:search (?:the web|the internet|google|online)|do a (?:web|google) search) for (.+)|"
-        r"(?:search for|look up) (.+?) (?:on google|on the web|online)|google (?:search )?(?:for )?(.+))", said, re.I)
+        r"(?:search for|look up) (.+?) (?:on google|on the web|online)|google (?:search )?for (.+))", said, re.I)
     if not m:
         return None
     query = LITERAL_SUFFIX.sub("", m[1] or m[2] or m[3]).rstrip(" .!?")
@@ -306,6 +306,13 @@ def searching(said):
     if not query or len(query) > 200 or THEN_COMMAND.search(query):
         return None
     return [("open", "https://www.google.com/search?q=" + quote_plus(query))], "Searching"
+
+
+def rest_is_one_word(words):
+    """A lone word such as "back" or "play" is often talk that is not for Pilot."""
+    said = re.sub(r"[^a-z ]", "", words.lower()).split()
+    return len(said) == 1 and said[0] not in ("undo", "redo", "louder", "quieter", "reload", "refresh", "paste",
+                                               "minimize", "minimise", "maximize", "maximise")
 
 
 def match(words, apps):
@@ -351,6 +358,11 @@ def match(words, apps):
                 done[-1] = ("act", done[-1][1] + value)
             else:
                 done.append((kind, list(value) if kind == "act" else value))
-    if not done:
+    if not done or parts == 1 and rest_is_one_word(words):
         return None
+    opens = [kind == "open" for kind, _ in done]
+    if len(done) > 1 and not opens[0]:
+        return None  # the model does it all, so nothing is done twice
+    if any(kind == "act" and len(what) > 1 and any(a[0] == "type" for a in what) for kind, what in done):
+        return None  # a shortcut may move the focus, and typing must wait to see where
     return done, reply if parts == 1 else "Done"

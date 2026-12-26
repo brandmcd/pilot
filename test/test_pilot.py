@@ -155,6 +155,27 @@ class Early(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             a.check(a.turn)
 
+    def test_digits_count_as_more_words(self):
+        a = self.app
+        a.early("change the number to 734")
+        a.heard("change the number to 734 555 1234")
+        self.assertIn("1234", a.waiting[0])
+
+    def test_muting_drops_an_unfinished_phrase(self):
+        a = self.app
+        a.early("write a new note")
+        a.mic(False)
+        self.assertFalse(a.busy)
+
+    def test_model_types_after_an_app_opens(self):
+        a = self.app
+        a.instruct("open the calculator and type 5")
+        a.ears.speaking = False
+        with patch.object(a, "send") as send, patch.object(a, "launch"):
+            a.do_known([("open", "Calculator"), ("act", [["type", "5"]])], "Done", "words", a.turn)
+        self.assertIn("already opened Calculator", send.call_args[0][0])
+        self.assertTrue(all(call[0][0] == [] for call in a.desk.ask.call_args_list))
+
     def test_answer_waits_for_the_rest(self):
         a = self.app
         a.early("what is this window")

@@ -49,6 +49,8 @@ class Desk:
         with self.lock:
             for attempt in (1, 2):
                 try:
+                    if check:
+                        check()  # do not start again after a stop
                     if self.p is None or self.p.poll() is not None:
                         self.start()
                     p = self.p
