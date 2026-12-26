@@ -58,7 +58,7 @@ class Voice:
             command = ["pw-play", "--raw", "--rate", str(self.model.sample_rate), "--channels", "1",
                        "--format", "s16", "--latency", "60ms"]
             if os.environ.get("PILOT_SPEAKER"):
-                command += ["--target", os.environ["PILOT_SPEAKER"]]
+                command += ["--target", os.environ["PILOT_SPEAKER"], "-P", "node.dont-fallback=true"]  # tests only
             self.p = subprocess.Popen(command + ["-"], stdin=subprocess.PIPE)
             self.saying, self.until = plain(words).split(), float("inf")
             end = 0

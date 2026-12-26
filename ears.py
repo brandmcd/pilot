@@ -81,6 +81,8 @@ class Ears:
             source = os.environ.get("PILOT_MIC") or self.source()
             if source:
                 command += ["--target", source]
+            if os.environ.get("PILOT_MIC"):
+                command += ["-P", "node.dont-fallback=true"]  # a test must never hear the real microphone
             with self.recording:
                 if generation != self.generation:
                     return
