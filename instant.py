@@ -20,6 +20,7 @@ SUFFIX = re.compile(
 # Politeness after typed or searched text only counts when a comma sets it apart
 LITERAL_SUFFIX = re.compile(r",\s*(?:please|thanks|thank you|pilot)[.!?]*$", re.I)
 
+# Copy, mute and resume are left out: Ctrl+C interrupts a terminal, and the others may mean Pilot itself.
 # Fixed phrases: pattern, key combo, reply. "N times" may follow those marked repeatable.
 KEYS = [(re.compile(p), key, reply, many) for p, key, reply, many in [
     (r"(?:(?:go|switch|move) to (?:the )?)?next tab", "ctrl+tab", "Next tab", True),
@@ -36,7 +37,6 @@ KEYS = [(re.compile(p), key, reply, many) for p, key, reply, many in [
     (r"(?:reset (?:the )?zoom|zoom reset|actual size|normal zoom)", "ctrl+0", "Zoom reset", False),
     (r"undo(?: that| it| this)?", "ctrl+z", "Undone", True),
     (r"redo(?: that| it| this)?", "ctrl+shift+z", "Redone", True),
-    (r"copy(?: that| it| this)?", "ctrl+c", "Copied", False),
     (r"paste(?: that| it| this)?(?: here)?", "ctrl+v", "Pasted", False),
     (r"select (?:all|everything)", "ctrl+a", "Selected all", False),
     (r"save(?: that| it| this)?(?: (?:the |this )?(?:file|document))?", "ctrl+s", "Saved", False),
@@ -57,8 +57,7 @@ KEYS = [(re.compile(p), key, reply, many) for p, key, reply, many in [
      "AudioRaiseVolume", "Volume up", True),
     (r"(?:(?:turn )?(?:the )?volume down|turn down (?:the )?volume|(?:decrease|lower) (?:the )?volume|quieter)",
      "AudioLowerVolume", "Volume down", True),
-    (r"(?:un)?mute(?: (?:the )?(?:volume|sound|audio|speakers?))?", "AudioMute", "Toggled mute", False),
-    (r"(?:play|pause|resume|play pause)(?: (?:the |this )?(?:music|song|video|media|playback))?", "AudioPlay",
+    (r"(?:play|pause|play pause)(?: (?:the |this )?(?:music|song|video|media|playback))?", "AudioPlay",
      "Play or pause", False),
     (r"(?:(?:play|skip to) (?:the )?)?next (?:song|track)|skip (?:this )?(?:song|track)", "AudioNext",
      "Next track", True),

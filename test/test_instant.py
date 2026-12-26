@@ -54,10 +54,10 @@ POSITIVE = {
     "go forward": keys("alt+right"), "reload": keys("ctrl+r"), "refresh the page": keys("ctrl+r"),
     "zoom in": keys("ctrl+equal"), "zoom out twice": keys("ctrl+minus", "ctrl+minus"),
     "reset zoom": keys("ctrl+0"), "undo": keys("ctrl+z"), "Undo that.": keys("ctrl+z"),
-    "redo": keys("ctrl+shift+z"), "copy": keys("ctrl+c"), "copy that": keys("ctrl+c"), "paste": keys("ctrl+v"),
+    "redo": keys("ctrl+shift+z"), "paste": keys("ctrl+v"),
     "paste it here": keys("ctrl+v"), "select all": keys("ctrl+a"), "save": keys("ctrl+s"),
     "save the file": keys("ctrl+s"), "find": keys("ctrl+f"), "search in this page": keys("ctrl+f"),
-    "select all and copy": keys("ctrl+a", "ctrl+c"), "new tab, then paste": keys("ctrl+t", "ctrl+v"),
+    "new tab, then paste": keys("ctrl+t", "ctrl+v"),
     "press escape": keys("escape"), "Press Control T.": keys("ctrl+t"), "press ctrl+l": keys("ctrl+l"),
     "press control shift t": keys("ctrl+shift+t"), "hit tab": keys("tab"), "press the down arrow": keys("down"),
     "press alt tab": keys("alt+tab"), "press control plus": keys("ctrl+equal"),
@@ -84,7 +84,7 @@ POSITIVE = {
     "minimize": keys("super+h"), "maximize the window": keys("super+up"), "full screen": keys("F11"),
     "exit full screen": keys("F11"), "switch window": keys("alt+tab"),
     "volume up": keys("AudioRaiseVolume"), "turn the volume down": keys("AudioLowerVolume"),
-    "volume up 3 times": keys(*["AudioRaiseVolume"] * 3), "mute": keys("AudioMute"),
+    "volume up 3 times": keys(*["AudioRaiseVolume"] * 3), 
     "pause": keys("AudioPlay"), "pause the music": keys("AudioPlay"), "next song": keys("AudioNext"),
     "previous track": keys("AudioPrev"),
     "open calculator and type 5 plus 5": app("Calculator") + typed("5+5"),
@@ -189,6 +189,12 @@ play the first video
 play some jazz
 pause the download
 mute me
+mute
+unmute
+copy
+copy that
+resume
+select all and copy
 turn off the computer
 shut down
 restart

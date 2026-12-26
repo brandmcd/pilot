@@ -28,6 +28,7 @@ from brains import Brain, CodexBrain
 from common import CODEX, MODELS, SETTINGS, SOCK, log, plain, text
 from desk import Desk, SessionClosed
 from ears import Ears
+from instant import match
 from voice import Voice
 
 STOP = {"stop", "stop it", "stop that", "stop stop", "stop pilot", "pilot stop", "cancel", "cancel that",
@@ -171,6 +172,15 @@ class App:
     def speech_began(self):
         self.discard_speech = False
         self.last_active = time.monotonic()
+        if not self.busy and not self.voice.p:
+            threading.Thread(target=self.wake, daemon=True).start()
+
+    def wake(self):
+        """Open the screen session while he is still talking, so it is ready when he finishes."""
+        try:
+            self.desk.ask([])
+        except (RuntimeError, OSError, ValueError):
+            pass  # the instruction itself will report it
 
     def hearing(self, words):
         if self.voice.echo(words):
@@ -218,8 +228,27 @@ class App:
                 self.busy, self.halted = True, False
                 self.turn = object()
                 self.asked = time.monotonic()
-                self.show("Working")
-                threading.Thread(target=self.send, args=(words, self.turn), daemon=True).start()
+                known = match(words, self.apps)
+                self.show(known[1] if known else "Working")
+                threading.Thread(target=self.do_known if known else self.send,
+                                 args=(*known, self.turn) if known else (words, self.turn), daemon=True).start()
+
+    def do_known(self, steps, reply, turn):
+        """Carry out a simple command without the model."""
+        try:
+            for n, (kind, what) in enumerate(steps):
+                if kind == "act":
+                    self.rest()
+                    self.do_act(turn, what)
+                else:
+                    self.launch(turn, what)
+                    if n + 1 < len(steps):
+                        time.sleep(1.2)  # the next step needs the window
+        except (RuntimeError, ValueError, OSError) as e:
+            reply = str(e)
+        with self.state:
+            if turn is self.turn:
+                self.finished(reply, aloud=False)
 
     def send(self, words, turn):
         said = words
@@ -246,7 +275,7 @@ class App:
                 if turn is self.turn:
                     self.finished(str(e) if isinstance(e, RuntimeError) else "Pilot could not start the task.")
 
-    def finished(self, words):
+    def finished(self, words, aloud=True):
         with self.state:
             if not self.busy:
                 return
@@ -265,7 +294,8 @@ class App:
                 self.show(("Listening" if self.ears.on else "Muted") if words in ("", "-") else words)
                 if words not in ("", "-"):
                     self.recent.append(f"Pilot: {words[:300]}")
-                    self.voice.say(words)
+                    if aloud:
+                        self.voice.say(words)
             self.bar.later(self.bar.refresh)
             if more:
                 self.instruct(more)
@@ -363,6 +393,7 @@ class App:
             problem, jpeg = self.desk.ask(actions, lambda: self.check(turn))
         finally:
             self.bar.passable(False)
+        self.timed()
         log(f"act: {len(actions)} actions")
         with self.state:
             if problem and turn is self.turn:
@@ -371,9 +402,10 @@ class App:
 
     def rest(self):
         """A click or a typed line on the bar is also hand input, which the takeover check would refuse."""
-        time.sleep(max(0, self.last_touch + 1.8 - time.monotonic()))
+        if not os.environ.get("PILOT_FORCE"):
+            time.sleep(max(0, self.last_touch + 1.8 - time.monotonic()))
 
-    def do_open(self, turn, target):
+    def launch(self, turn, target):
         if re.match(r"https?://\S+$", target):
             with self.state:
                 self.check(turn)
@@ -385,6 +417,15 @@ class App:
             if not name:
                 raise ValueError(f"No installed app matches {target!r}.")
             self.bar.launch(self.apps[name], turn)
+        self.timed()
+
+    def timed(self):
+        if self.asked:
+            log(f"done without the model in {time.monotonic() - self.asked:.3f} s")
+            self.asked = None
+
+    def do_open(self, turn, target):
+        self.launch(turn, target)
         time.sleep(1.2)
         self.check(turn)
         return [self.seen(self.desk.ask([])[1])]
