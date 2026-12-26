@@ -139,7 +139,6 @@ class Voice:
                 vector_estimator=part("vector_estimator"), vocoder=part("vocoder"), tts_json=part("tts"),
                 unicode_indexer=part("unicode_indexer"), voice_style=part("voice")), num_threads=2)))  # 4 and more are slower here
         self.how = s.GenerationConfig()
-        self.how.sid = 5  # 0 to 4 are female, 5 to 9 male
         self.how.num_steps, self.how.speed, self.how.extra = 5, 1.15, {"lang": "en"}
         self.how.sid = 5  # voices 5 to 9 are male
         self.canceller = EchoCanceller()

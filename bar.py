@@ -44,6 +44,7 @@ class Bar:
     def __init__(self, app):
         self.app = app
         self.level = 0.0
+        self.still = False  # no animation, so Pilot can tell when the screen has stopped changing
         self.shown = ""
         self.spot = None  # the bottom right corner, once he has dragged the bar
         self.grip = None  # how far the pointer is from that corner during a drag
@@ -212,7 +213,8 @@ class Bar:
         self.stop.set_visible(self.app.busy)
 
     def tick(self):
-        self.dot.queue_draw()
+        if not self.still:
+            self.dot.queue_draw()
         return True
 
     def draw_dot(self, _, c):
@@ -306,7 +308,7 @@ class Bar:
             context = Gdk.Display.get_default().get_app_launch_context()
             context.set_timestamp(Gdk.CURRENT_TIME)
             with self.app.state:
-                if turn is self.app.turn and not self.app.waiting and not self.app.ears.speaking:
+                if turn is self.app.turn and not self.app.interrupted():
                     info.launch([], context)
         self.later(go)
 

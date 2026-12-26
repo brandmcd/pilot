@@ -113,7 +113,7 @@ else:
         trace.append("|USER|")
         app.hushed.clear()
         begin = time.monotonic()
-        subprocess.run(["pw-play", "--target", loop.SINK, clip + ".wav"], timeout=15)
+        subprocess.run(["pw-play", "-P", "node.dont-fallback=true", "--target", loop.SINK, clip + ".wav"], timeout=15)
         time.sleep(1.8)
         app.voice.hush()
         time.sleep(1.5)

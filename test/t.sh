@@ -8,7 +8,7 @@ case $1 in
    sleep 1; pw-cli ls Node | grep -q pilot_mic || { echo no virtual mic; exit 1; }
    $V $P/pilot.py quit 2>/dev/null; sleep 1
    setsid $V $P/pilot.py > app.log 2>&1 < /dev/null & ;;
- say) timeout 15 pw-play --target pilot_test c$2.wav ;;
+ say) timeout 15 pw-play -P node.dont-fallback=true --target pilot_test $2.wav ;;
  cmd) shift; timeout 5 $V $P/pilot.py "$@" ;;
  wait) for i in $(seq ${2:-30}); do sleep 1; s=$($V $P/pilot.py status); case "$s" in *'"busy": false'*) break;; esac; done; echo "$s";;
  run) shift; setsid "$@" >/dev/null 2>&1 < /dev/null & ;;

@@ -40,8 +40,11 @@ class Desk:
             raise EOFError
         return header, body
 
-    def ask(self, actions, check=None):
-        """Run the actions and return (why it stopped early or None, JPEG bytes)."""
+    def ask(self, actions, check=None, wait="settle"):
+        """Run the actions and return (why it stopped early or None, JPEG bytes).
+
+        wait is "settle" for a still screen, "open" for a new window, or "none" for no screenshot.
+        """
         with self.lock:
             for attempt in (1, 2):
                 try:
@@ -54,7 +57,7 @@ class Desk:
                         raise EOFError
                     p.stdin.write(json.dumps({"actions": actions, "force": bool(
                         os.environ.get("PILOT_FORCE")),
-                        "width": self.width}).encode() + b"\n")
+                        "width": self.width, "wait": wait}).encode() + b"\n")
                     p.stdin.flush()
                     header, body = self.receive(p)
                     break

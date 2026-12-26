@@ -60,6 +60,13 @@ Rules:
 Installed apps: """
 
 
+def scroll(steps):
+    """The notches, if these steps only scroll."""
+    kind, what = steps[0]
+    if len(steps) == 1 and kind == "act" and len(what) == 1 and what[0][0] == "scroll":
+        return int(what[0][1])
+
+
 def ask_app(request):
     with socket.socket(socket.AF_UNIX) as s, s.makefile("rwb") as f:
         s.connect(SOCK)
@@ -89,6 +96,7 @@ class App:
         self.waiting = []  # what Brandon said since the last tool result
         self.recent = []  # the last few exchanges, to carry into a fresh conversation
         self.discard_speech = False
+        self.guess = None  # (words, steps or None) begun during a pause, before the phrase was surely over
         self.asked = None  # when the instruction arrived, for the timing log
         self.approval = None  # the open approval: {"event", "allowed", "said"}
         self.last_active = self.last_touch = time.monotonic()
@@ -170,7 +178,7 @@ class App:
     # Speech
 
     def speech_began(self):
-        self.discard_speech = False
+        self.discard_speech, self.guess = False, None
         self.last_active = time.monotonic()
         if not self.busy and not self.voice.p:
             threading.Thread(target=self.wake, daemon=True).start()
@@ -191,7 +199,41 @@ class App:
         if self.busy and not self.halted and plain(words) in STOP:
             self.halt()
 
+    def early(self, words):
+        """He paused. Begin now, and let heard() correct it if he had not finished."""
+        said = plain(words)
+        with self.state:
+            if (self.busy or self.closing or self.locked or self.discard_speech or self.guess
+                    or len(said.split()) < 2 or said in FILLER | STOP | CLOSE):
+                return
+            known = match(words, self.apps)
+            if known and not (len(known[0]) == 1 and (known[0][0][0] == "open" or scroll(known[0]))):
+                return  # quick anyway, and not harmless if he goes on
+            self.guess = words, known and known[0]
+            self.instruct(words)
+
+    def went_on(self, guess, words):
+        """The whole phrase, after early() began with part of it. Returns what is still to do."""
+        before, steps = guess
+        if plain(words) == plain(before):
+            return None
+        if not steps:
+            if not self.busy:
+                return words
+            self.waiting.append("I had not finished. The whole instruction is: " + words)
+            self.desk.stop()
+            self.show(None, words)
+            return None
+        now = match(words, self.apps)
+        if now and now[0] == steps:
+            return None
+        if now and scroll(steps) and scroll(now[0]):
+            left = scroll(now[0]) - scroll(steps)
+            return f"scroll {'down' if left > 0 else 'up'} {abs(left)} notches" if left else None
+        return words
+
     def heard(self, words):
+        guess, self.guess = self.guess, None
         if self.voice.echo(words):
             return
         said = plain(words)
@@ -208,7 +250,11 @@ class App:
             if self.busy and not self.halted:
                 self.halt()
             return
-        self.instruct(words)
+        if guess:
+            with self.state:
+                words = self.went_on(guess, words)
+        if words:
+            self.instruct(words)
 
     # Instructions
 
@@ -239,11 +285,11 @@ class App:
             for n, (kind, what) in enumerate(steps):
                 if kind == "act":
                     self.rest()
-                    self.do_act(turn, what)
+                    self.do_act(turn, what, "none")
                 else:
                     self.launch(turn, what)
                     if n + 1 < len(steps):
-                        time.sleep(1.2)  # the next step needs the window
+                        self.opened(what)  # the next step needs the window
         except (RuntimeError, ValueError, OSError) as e:
             reply = str(e)
         with self.state:
@@ -279,6 +325,9 @@ class App:
         with self.state:
             if not self.busy:
                 return
+            if self.guess and not self.guess[1] and self.ears.speaking and not self.halted:
+                # He may not have finished talking, so an answer has to wait.
+                return threading.Thread(target=self.hold, args=(words, aloud, self.turn), daemon=True).start()
             log("finished")
             self.turn = None
             if self.approval:
@@ -299,6 +348,13 @@ class App:
             self.bar.later(self.bar.refresh)
             if more:
                 self.instruct(more)
+
+    def hold(self, words, aloud, turn):
+        while self.guess and self.ears.speaking:
+            time.sleep(0.02)
+        with self.state:
+            if turn is self.turn:
+                self.finished(words, aloud)
 
     def halt(self, words="Stopped"):
         with self.state:
@@ -325,11 +381,15 @@ class App:
 
     # Tools, called by Claude through tools.py
 
+    def interrupted(self):
+        """Whether he has said something since. A simple command begun in his pause does not wait for that."""
+        return self.waiting or self.ears.speaking and not (self.guess and self.guess[1])
+
     def check(self, turn):
         with self.state:
             if turn is not self.turn or not self.busy:
                 raise RuntimeError("Stopped by Brandon. Do nothing more.")
-            if self.waiting or self.ears.speaking:
+            if self.interrupted():
                 raise RuntimeError("Not done, because Brandon spoke first.")
 
     def tool(self, name, args, session):
@@ -384,21 +444,23 @@ class App:
     def do_look(self):
         return [self.seen(self.desk.ask([])[1])]
 
-    def do_act(self, turn, actions):
+    def do_act(self, turn, actions, wait="settle"):
         actions = [[str(part) for part in action] for action in actions]
         # Clicks pass through the bar while Claude acts, so it can never press Pilot's own buttons.
         try:
+            self.bar.still = True
             self.bar.passable(True)
             self.check(turn)
-            problem, jpeg = self.desk.ask(actions, lambda: self.check(turn))
+            problem, jpeg = self.desk.ask(actions, lambda: self.check(turn), wait)
         finally:
+            self.bar.still = False
             self.bar.passable(False)
         self.timed()
         log(f"act: {len(actions)} actions")
         with self.state:
             if problem and turn is self.turn:
                 self.halt("Paused, since you took over. Say “keep going” to continue.")
-        return [self.seen(jpeg)]
+        return [self.seen(jpeg)] if jpeg else []
 
     def rest(self):
         """A click or a typed line on the bar is also hand input, which the takeover check would refuse."""
@@ -426,9 +488,20 @@ class App:
 
     def do_open(self, turn, target):
         self.launch(turn, target)
-        time.sleep(1.2)
+        jpeg = self.opened(target)
         self.check(turn)
-        return [self.seen(self.desk.ask([])[1])]
+        return [self.seen(jpeg)]
+
+    def opened(self, target):
+        """Wait for what launch() opened to show, and return the screen."""
+        try:
+            self.bar.still = True
+            if "://" in target:
+                time.sleep(1.2)  # a page changes the screen several times while it loads
+                return self.desk.ask([])[1]
+            return self.desk.ask([], wait="open")[1]
+        finally:
+            self.bar.still = False
 
     def do_point(self, x, y, label=""):
         self.bar.later(self.bar.ring, float(x), float(y), label)

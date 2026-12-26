@@ -24,7 +24,7 @@ class App:
 
 
 loop.start()
-rec = subprocess.Popen(["pw-record", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "--latency",
+rec = subprocess.Popen(["pw-record", "-P", "node.dont-fallback=true", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "--latency",
                         "40ms", "--target", loop.MIC, "-"], stdout=subprocess.PIPE)
 got = []
 

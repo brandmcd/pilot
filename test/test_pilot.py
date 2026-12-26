@@ -121,3 +121,55 @@ class Races(unittest.TestCase):
         a.in_tool = True
         self.act()
         a.desk.ask.assert_not_called()
+
+
+class Early(unittest.TestCase):
+    """Work begun in a pause, before the phrase was surely over."""
+
+    def setUp(self):
+        with patch.dict("sys.modules", bar=Mock(installed_apps=lambda: {"Calculator": Mock()})):
+            self.app = a = pilot.App()
+        a.brain, a.desk, a.ears, a.voice = Mock(), Mock(), Mock(speaking=True), Mock()
+        a.voice.echo.return_value = False
+        a.desk.ask.return_value = None, b""
+        self.begun = []
+        thread = patch.object(pilot.threading, "Thread", side_effect=lambda target, args=(), **k: Mock(
+            start=lambda: self.begun.append((target.__name__, args[0] if args else None))))
+        thread.start()
+        self.addCleanup(thread.stop)
+
+    def test_same_phrase_runs_once(self):
+        for words in ("open the calculator", "fix the title please"):
+            self.begun.clear()
+            self.app.busy = False
+            self.app.early(words)
+            self.app.heard(words + ".")
+            self.assertEqual(len(self.begun), 1)
+
+    def test_more_words_reach_the_model(self):
+        a = self.app
+        a.early("write a note")
+        a.heard("write a note about the meeting")
+        self.assertEqual(len(self.begun), 1)
+        self.assertIn("about the meeting", a.waiting[0])
+        with self.assertRaises(RuntimeError):
+            a.check(a.turn)
+
+    def test_answer_waits_for_the_rest(self):
+        a = self.app
+        a.early("what is this")
+        a.finished("A window.")
+        self.assertTrue(a.busy)
+        a.voice.say.assert_not_called()
+
+    def test_scroll_does_the_rest_only(self):
+        a = self.app
+        a.early("scroll down")
+        a.busy = False
+        a.heard("scroll down three times")
+        self.assertEqual(self.begun[-1][1], [("act", [["scroll", "10"]])])
+
+    def test_typing_waits_for_the_whole_phrase(self):
+        for words in ("type hello", "paste that", "go back", "stop", "open"):
+            self.app.early(words)
+        self.assertEqual(self.begun, [])
