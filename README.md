@@ -16,7 +16,8 @@ Talk to an Ubuntu (GNOME, Wayland) laptop and it does what you ask, in the style
 |---|---|
 | `pilot.py` | The app: instructions, stop, approvals, tool calls |
 | `ears.py` | Microphone and speech to text |
-| `voice.py` | Spoken replies |
+| `voice.py` | Spoken replies, and keeping them out of the microphone |
+| `instant.py` | Simple commands (open, scroll, tabs, zoom, volume) that run without a model |
 | `brains.py` | Claude (through Claude Code) and GPT (through Codex) |
 | `desk.py` | Runs `daemon.py` and keeps the current screenshot |
 | `bar.py` | The bar, the approval card and the pointer ring (GTK 3 through XWayland) |
@@ -28,8 +29,10 @@ Speech becomes text on the laptop (Parakeet 110M and Silero VAD, through sherpa-
 
 `daemon.py` started as a copy of the one in laptop-control and adds a fix for GNOME dropping the first key of a session.
 
+Work starts 0.18 s into a pause, and is corrected if you go on talking. [SPEED.md](SPEED.md) has the timings and what limits them. The echo canceller in `voice.py` is adapted from [TuxDive](https://github.com/NeelParekh17/TuxDive) (MIT).
+
 ## Testing
 
-`test/go.sh` runs a separate copy in an invisible GNOME desktop on the laptop, with a virtual microphone fed by `c1.wav` to `c4.wav`. It does not touch the real screen or the installed copy. Real key presses still trip the takeover check there, so `t start` turns that check off; use `FORCE= t start` to turn it on.
+`test/go.sh` runs a separate copy in an invisible GNOME desktop on the laptop, with a virtual microphone fed by `c1.wav` to `c4.wav`. It does not touch the real screen, speakers, microphone or installed copy, but apps it opens use the real home folder. Real key presses still trip the takeover check there, so `t start` turns that check off; use `FORCE= t start` to turn it on.
 
 Run `python3 -m unittest discover -s test` from the repo to check stop, approval and failure handling without a desktop.
