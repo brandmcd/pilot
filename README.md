@@ -1,0 +1,26 @@
+# Pilot
+
+Talk to an Ubuntu (GNOME, Wayland) laptop and it does what you ask, in the style of OpenAI's Skydive, which has no Linux version. Open it from the desktop icon or with Ctrl+Alt+Space, then speak.
+
+- Speak at any time. A correction during a task reaches Claude before its next action.
+- Say "stop", click the stop button, press the shortcut, or touch the mouse or keyboard while it acts.
+- Sending, buying, deleting and similar steps wait for a click on Allow. Claude is instructed to ask first; the app cannot tell on its own which clicks are risky.
+- Say "close Pilot" to quit. The microphone turns off after 10 quiet minutes.
+
+## How it works
+
+| File | Job |
+|---|---|
+| `pilot.py` | The app: microphone, speech to text, instructions, stop, tool calls |
+| `bar.py` | The bar, the approval card and the pointer ring (GTK 3 through XWayland) |
+| `daemon.py` | Screen capture, mouse and keyboard through GNOME's Mutter |
+| `tools.py` | MCP server that passes Claude's tool calls to the app |
+| `install.sh` | Installs the app, speech model, icon and shortcut on the laptop |
+
+Speech becomes text on the laptop (Parakeet 110M and Silero VAD, through sherpa-onnx) and audio is never saved. The text and screenshots go to Claude through the laptop's Claude Code sign-in and use that subscription. Claude gets only Pilot's five tools, with no shell or file access.
+
+`daemon.py` started as a copy of the one in laptop-control and adds a fix for GNOME dropping the first key of a session.
+
+## Testing
+
+`test/go.sh` runs a separate copy in an invisible GNOME desktop on the laptop, with a virtual microphone fed by `c1.wav` to `c4.wav`. It does not touch the real screen or the installed copy. Real key presses still trip the takeover check there, so `t start` turns that check off; use `FORCE= t start` to turn it on.

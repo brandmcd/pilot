@@ -1,0 +1,308 @@
+"""Pilot's window: a small bar that stays above other windows, an approval card and a pointer ring.
+
+It runs through XWayland because GNOME does not let a native Wayland window place itself or stay on
+top. The bar never takes keyboard focus, so what Claude types goes to the app underneath. Only the
+"type instead" box takes focus, and hiding it gives focus back.
+"""
+import math
+import os
+import threading
+import time
+
+os.environ["GDK_BACKEND"] = "x11"
+import cairo
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+
+del os.environ["GDK_BACKEND"]  # GTK has connected by now, and apps Pilot opens must not inherit it
+
+CSS = b"""
+.pilot { background: #202124; border: 1px solid #4a4d52; border-radius: 14px; }
+.pilot label { color: #f3f3f1; font-size: 14px; }
+.pilot .you { color: #a9adb3; font-size: 12px; }
+.pilot button { background: transparent; border: none; box-shadow: none; padding: 6px; border-radius: 8px;
+  color: #d5d7da; -gtk-icon-shadow: none; text-shadow: none; min-width: 20px; min-height: 20px; }
+.pilot button:hover { background: #35373b; }
+.pilot button.off { color: #ff8f7d; }
+.pilot button.allow { background: #f3f3f1; padding: 8px 18px; }
+.pilot button.allow label { color: #202124; font-weight: 600; }
+.pilot button.deny { background: #35373b; padding: 8px 18px; }
+.pilot entry { background: #2b2d31; color: #f3f3f1; border: 1px solid #5b5f66; border-radius: 8px;
+  padding: 8px 10px; caret-color: #f3f3f1; box-shadow: none; }
+"""
+WIDTH, MARGIN = 430, 24
+
+
+def installed_apps():
+    return {a.get_display_name(): a for a in Gio.AppInfo.get_all() if a.should_show()}
+
+
+class Bar:
+    def __init__(self, app):
+        self.app = app
+        self.level = 0.0
+        self.shown = ""
+        self.spot = None  # the bottom right corner, once he has dragged the bar
+        self.grip = None  # how far the pointer is from that corner during a drag
+        style = Gtk.CssProvider()
+        style.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, 700)
+
+        self.window = self.make_window()
+        self.window.set_title("Pilot")
+        self.window.connect("button-press-event", self.pressed)
+        self.window.connect("motion-notify-event", self.dragged)
+        self.window.connect("size-allocate", lambda *a: self.place())
+        self.window.connect("delete-event", lambda *a: app.quit() or True)
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        rows.get_style_context().add_class("pilot")
+        self.window.add(rows)
+
+        self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
+        title = Gtk.Label(label="Allow this?", xalign=0)
+        title.get_style_context().add_class("you")
+        self.what = self.words(500)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                    max_content_height=340)
+        scroll.add(self.what)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        for label, kind, allowed in (("Don't allow", "deny", False), ("Allow", "allow", True)):
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class(kind)
+            b.connect("clicked", lambda _, a=allowed: self.touched() or app.decide(a))
+            buttons.add(b)
+        for w in (title, scroll, buttons):
+            self.card.add(w)
+        rows.add(self.card)
+
+        row = Gtk.Box(spacing=2, margin=8)
+        rows.add(row)
+        self.dot = Gtk.DrawingArea(width_request=30, height_request=30, valign=Gtk.Align.CENTER)
+        self.dot.connect("draw", self.draw_dot)
+        row.pack_start(self.dot, False, False, 4)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+        self.you, self.reply = self.words(2), self.words(9)
+        self.you.get_style_context().add_class("you")
+        column.add(self.you)
+        column.add(self.reply)
+        row.pack_start(column, True, True, 4)
+        self.mic = self.button(row, "microphone-sensitivity-high-symbolic", "Mute", self.flip_mic)
+        self.button(row, "input-keyboard-symbolic", "Type instead", self.open_entry)
+        self.stop = self.button(row, "media-playback-stop-symbolic", "Stop this task", lambda: app.halt())
+        self.button(row, "view-more-symbolic", "Model", self.open_menu)
+        self.button(row, "window-close-symbolic", "Close Pilot", app.quit)
+
+        self.typing = self.make_window(focus=True)
+        self.entry = Gtk.Entry(placeholder_text="Tell Pilot what to do", width_request=WIDTH - 30, margin=10)
+        self.entry.connect("activate", self.typed)
+        self.typing.connect("key-press-event", lambda w, e: e.keyval == Gdk.KEY_Escape and w.hide())
+        box = Gtk.Box()
+        box.get_style_context().add_class("pilot")
+        box.add(self.entry)
+        self.typing.add(box)
+
+        rows.show_all()
+        self.card.hide()
+        self.you.hide()
+        self.window.show()
+        GLib.timeout_add(80, self.tick)
+
+    def make_window(self, focus=False):
+        # GNOME does not manage popup windows, so clicking one leaves focus where it was.
+        w = Gtk.Window(type=Gtk.WindowType.TOPLEVEL if focus else Gtk.WindowType.POPUP,
+                       decorated=False, resizable=False, skip_taskbar_hint=True, skip_pager_hint=True,
+                       app_paintable=True, type_hint=Gdk.WindowTypeHint.UTILITY)
+        w.set_keep_above(True)
+        w.stick()
+        visual = w.get_screen().get_rgba_visual()
+        if visual:
+            w.set_visual(visual)
+        w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
+        return w
+
+    def words(self, lines):
+        return Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=lines,
+                         ellipsize=Pango.EllipsizeMode.NONE if lines > 9 else Pango.EllipsizeMode.END,
+                         width_chars=30, max_width_chars=34)
+
+    def button(self, row, icon, tip, action):
+        b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        b.set_tooltip_text(tip)
+        b.set_valign(Gtk.Align.CENTER)
+        b.connect("clicked", lambda _: self.touched() or action())
+        row.pack_start(b, False, False, 0)
+        return b
+
+    # Position
+
+    def area(self):
+        display = Gdk.Display.get_default()
+        return (display.get_primary_monitor() or display.get_monitor(0)).get_workarea()
+
+    def place(self):
+        """Keep the bottom right corner fixed, so the bar grows upward."""
+        w, h = self.window.get_size()
+        if self.spot is None:
+            a = self.area()
+            self.spot = (a.x + a.width - MARGIN, a.y + a.height - MARGIN)
+        self.window.move(self.spot[0] - w, max(0, self.spot[1] - h))
+
+    def pressed(self, _, event):
+        self.touched()
+        self.grip = (self.spot[0] - event.x_root, self.spot[1] - event.y_root)
+
+    def dragged(self, _, event):
+        self.touched()
+        if self.grip:
+            a, (w, h) = self.area(), self.window.get_size()
+            self.spot = (max(a.x + w, min(a.x + a.width, int(event.x_root + self.grip[0]))),
+                         max(a.y + h, min(a.y + a.height, int(event.y_root + self.grip[1]))))
+            self.place()
+
+    def touched(self):
+        self.app.last_touch = time.monotonic()
+
+    # Contents
+
+    def later(self, function, *args):
+        GLib.idle_add(lambda: function(*args) and False)
+
+    def show_words(self, words, you):
+        if you is not None:
+            self.you.set_text(you)
+            self.you.show()
+        if words is not None:
+            self.shown = words
+            self.reply.set_text(words)
+        self.refresh()
+
+    def refresh(self):
+        on = self.app.ears.on
+        self.mic.get_image().set_from_icon_name(
+            "microphone-sensitivity-high-symbolic" if on else "microphone-sensitivity-muted-symbolic",
+            Gtk.IconSize.BUTTON)
+        self.mic.set_tooltip_text("Mute" if on else "Turn the microphone on")
+        style = self.mic.get_style_context()
+        (style.remove_class if on else style.add_class)("off")
+        self.stop.set_visible(self.app.busy)
+
+    def tick(self):
+        self.dot.queue_draw()
+        return True
+
+    def draw_dot(self, _, c):
+        """Three bars that follow the voice, or a turning arc while Claude works."""
+        app = self.app
+        if app.busy and not app.halted and not app.ears.speaking:
+            c.set_source_rgb(0.55, 0.78, 1)
+            c.set_line_width(3)
+            t = time.monotonic() * 4
+            c.arc(15, 15, 9, t, t + 4.2)
+            return c.stroke()
+        c.set_source_rgb(*((0.56, 0.85, 0.63) if app.ears.on else (0.45, 0.46, 0.48)))
+        size = min(1, self.level * 9) if app.ears.on else 0
+        for i, share in enumerate((0.6, 1, 0.7)):
+            h = 5 + 17 * size * share
+            c.rectangle(6 + 7 * i, 15 - h / 2, 4, h)
+        c.fill()
+
+    def flip_mic(self):
+        self.app.mic(not self.app.ears.on)
+        self.show_words("Listening" if self.app.ears.on else "Muted", None)
+
+    def open_menu(self):
+        self.menu = Gtk.Menu()
+        for name in ("Sonnet", "Opus", "Haiku"):
+            item = Gtk.CheckMenuItem(label=name, active=name == self.app.model, draw_as_radio=True)
+            item.connect("activate", lambda _, n=name: self.app.choose(n))
+            self.menu.add(item)
+        self.menu.show_all()
+        self.menu.popup_at_pointer(None)
+
+    def open_entry(self):
+        (x, y), (w, _) = self.window.get_position(), self.window.get_size()
+        self.typing.show_all()
+        self.typing.move(x + w - self.typing.get_size()[0], y - self.typing.get_size()[1] - 8)
+        self.typing.present_with_time(Gtk.get_current_event_time())
+        self.entry.grab_focus()
+
+    def typed(self, _):
+        words = self.entry.get_text().strip()
+        self.entry.set_text("")
+        self.typing.hide()
+        self.touched()
+        if words:
+            self.app.instruct(words)
+
+    def open_card(self, action):
+        if self.app.approval:
+            self.what.set_text(action)
+            self.card.show()
+            self.show_words("Waiting for your click", None)
+
+    def close_card(self):
+        self.card.hide()
+
+    # Called from other threads
+
+    def passable(self, on):
+        """Let clicks fall through the bar while Claude acts. Waits until it has taken effect."""
+        done = threading.Event()
+
+        def change():
+            for w in (self.window, self.typing):
+                w.input_shape_combine_region(cairo.Region() if on else None)
+            Gdk.Display.get_default().sync()
+            done.set()
+        self.later(change)
+        done.wait(2)
+
+    def launch(self, info):
+        def go():
+            context = Gdk.Display.get_default().get_app_launch_context()
+            context.set_timestamp(Gdk.CURRENT_TIME)
+            info.launch([], context)
+        self.later(go)
+
+    def ring(self, x, y, label):
+        w = Gtk.Window(type=Gtk.WindowType.POPUP, app_paintable=True)
+        w.set_visual(w.get_screen().get_rgba_visual())
+        width, height = 300, 120
+
+        def draw(_, c):
+            c.set_operator(cairo.OPERATOR_CLEAR)
+            c.paint()
+            c.set_operator(cairo.OPERATOR_OVER)
+            for color, line in (((1, 1, 1), 8), ((0.86, 0.2, 0.13), 4)):
+                c.set_source_rgb(*color)
+                c.set_line_width(line)
+                c.arc(width / 2, 40, 28, 0, 2 * math.pi)
+                c.stroke()
+            if label:
+                c.select_font_face("sans-serif", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                c.set_font_size(15)
+                size = c.text_extents(label[:34])
+                left = (width - size.width) / 2
+                c.set_source_rgb(0.13, 0.13, 0.14)
+                c.rectangle(left - 8, 80, size.width + 16, 28)
+                c.fill()
+                c.set_source_rgb(1, 1, 1)
+                c.move_to(left, 99)
+                c.show_text(label[:34])
+        w.connect("draw", draw)
+        w.set_default_size(width, height)
+        w.move(int(x - width / 2), int(y - 40))
+        w.show()
+        w.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
+        GLib.timeout_add(6000, w.destroy)
+
+    def run(self):
+        Gtk.main()
+
+    def quit(self):
+        self.window.hide()
+        self.typing.hide()
+        Gtk.main_quit()
