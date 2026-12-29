@@ -104,7 +104,7 @@ class App:
         self.guess = None  # (words, steps or None) begun during a pause, before the phrase was surely over
         self.asked = None  # when the instruction arrived, for the timing log
         self.approval = None  # the open approval: {"event", "allowed", "said"}
-        self.last_active = self.last_touch = time.monotonic()
+        self.last_active = time.monotonic()
         self.state = threading.RLock()
         self.in_tool = False
         self.desk, self.ears, self.voice = Desk(), Ears(self), Voice(self)
@@ -300,7 +300,6 @@ class App:
             for n, (kind, what) in enumerate(steps):
                 self.check(turn)
                 if kind == "act":
-                    self.rest()
                     self.do_act(turn, what, "none")
                 else:
                     self.launch(turn, what)
@@ -443,8 +442,6 @@ class App:
     def run_tool(self, name, args, turn):
         try:
             if name in ("act", "open", "confirm"):
-                if name == "act":
-                    self.rest()
                 while (self.ears.speaking or self.unsure()) and turn is self.turn:
                     time.sleep(0.03)
                 self.check(turn)
@@ -473,7 +470,7 @@ class App:
 
     def do_act(self, turn, actions, wait="settle"):
         actions = [[str(part) for part in action] for action in actions]
-        # Clicks pass through the bar while Claude acts, so it can never press Pilot's own buttons.
+        # Only Stop stays clickable during input.
         try:
             self.bar.still = True
             self.bar.passable(True)
@@ -486,13 +483,8 @@ class App:
         log(f"act: {len(actions)} actions")
         with self.state:
             if problem and turn is self.turn:
-                self.halt("Paused, since you took over. Say “keep going” to continue.")
+                self.halt(problem)
         return [self.seen(jpeg)] if jpeg else []
-
-    def rest(self):
-        """A click or a typed line on the bar is also hand input, which the takeover check would refuse."""
-        if not os.environ.get("PILOT_FORCE"):
-            time.sleep(max(0, self.last_touch + 1.8 - time.monotonic()))
 
     def launch(self, turn, target):
         if re.match(r"https?://\S+$", target):
@@ -573,7 +565,6 @@ class App:
         if name == "toggle":
             name = "stop" if self.busy and not self.halted else "quit"
         if name == "say" and words.strip():
-            self.last_touch = time.monotonic()
             self.instruct(words)
         elif name == "stop":
             self.halt()

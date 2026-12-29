@@ -49,7 +49,7 @@ times, stale = {}, {}
 def act(name, *action):
     desk.pause(1.2)
     start = time.monotonic()
-    desk.run([list(action)], True)
+    desk.run([list(action)])
     got = shot()
     times.setdefault(name, []).append((time.monotonic() - start) * 1000)
     desk.pause(1.0)

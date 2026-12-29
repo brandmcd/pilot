@@ -58,8 +58,7 @@ class Desk:
                         check()
                     if not p:
                         raise EOFError
-                    p.stdin.write(json.dumps({"actions": actions, "force": bool(
-                        os.environ.get("PILOT_FORCE")),
+                    p.stdin.write(json.dumps({"actions": actions,
                         "width": self.width, "wait": wait, "patience": patience}).encode() + b"\n")
                     p.stdin.flush()
                     header, body = self.receive(p)

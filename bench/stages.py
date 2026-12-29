@@ -31,15 +31,13 @@ time.sleep(1.5)
 d.Gst.init(None)
 desk = d.Desktop()
 try:
-    desk.run([["click", "900", "500"]], True)
+    desk.run([["click", "900", "500"]])
     desk.pause(0.3)
     if "encode" not in sys.argv:
         desk.pause(0.5)
         timed("lock check", lambda: d.call("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
                                            "org.gnome.ScreenSaver", "GetActive"))
-        timed("person_active", desk.person_active)
-        timed("hardware_events", d.hardware_events)
-        desk.run([["click", "900", "500"]], True)
+        desk.run([["click", "900", "500"]])
         for name, action in (("move", ["move", "700", "500"]), ("click", ["click", "900", "500"]),
                              ("key", ["key", "a"]), ("type 40", ["type", "abcd efgh " * 4]),
                              ("scroll 3", ["scroll", "3"])):
@@ -54,7 +52,7 @@ try:
             first, last = [], []
             for i in range(20):
                 if name == "menu":
-                    desk.run([["click", "300", "300"]], True)
+                    desk.run([["click", "300", "300"]])
                 desk.pause(0.4)
                 step, args = desk.parse(action)
                 start = desk.frame[1]

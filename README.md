@@ -3,7 +3,7 @@
 Talk to an Ubuntu (GNOME, Wayland) laptop and it does what you ask, in the style of OpenAI's Skydive, which has no Linux version. Open it from the desktop icon or with Ctrl+Alt+Space, then speak.
 
 - Speak at any time. A correction during a task reaches Claude before its next action.
-- Say "stop", click the stop button, press the shortcut, or touch the mouse or keyboard while it acts.
+- Say "stop", press the red Stop button, or use the shortcut. Mouse and keyboard activity no longer pauses Pilot. Stop before taking control so actions go to the right window.
 - Sending, buying, deleting and similar steps wait for a click on Allow. Claude is instructed to ask first; the app cannot tell on its own which clicks are risky.
 - Scroll over a long reply to read the rest.
 - Locking the screen stops the task and mutes Pilot. Click the mic after unlocking.
@@ -33,6 +33,18 @@ Work starts 0.18 s into a pause, and is corrected if you go on talking. [SPEED.m
 
 ## Testing
 
-`test/go.sh` runs a separate copy in an invisible GNOME desktop on the laptop, with a virtual microphone fed by `c1.wav` to `c4.wav`. It does not touch the real screen, speakers, microphone or installed copy, but apps it opens use the real home folder. Real key presses still trip the takeover check there, so `t start` turns that check off; use `FORCE= t start` to turn it on.
+`test/go.sh` runs a separate copy in an invisible GNOME desktop on the laptop, with a virtual microphone fed by `c1.wav` to `c4.wav`. It does not touch the real screen, speakers, microphone or installed copy, but apps it opens use the real home folder.
 
 Run `python3 -m unittest discover -s test` from the repo to check stop, approval and failure handling without a desktop.
+
+## Chat control
+
+The VPS runs `remote/laptop` and `remote/mcp_server.py` from the same directory as `remote/daemon.py`. Each new session sends the daemon over SSH. A red **Stop Pilot** button appears at the lower left of the primary display. Pressing it ends sharing, interrupts the batch and blocks new remote sessions for the rest of the login until Brandon asks to resume. Use the resume tool or `laptop resume` then take a fresh look. Normal session cleanup with `laptop stop` does not set this block.
+
+The voice app has its own red square on the bar. Each button stops its own session. Mouse movement and typing never signal a takeover. The screen lock and approval checks still apply.
+
+Test both buttons on a private display with GTK 3, Xvfb and xdotool installed. Run from a disposable checkout with a private runtime directory.
+
+```sh
+GIO_USE_VFS=local PYTHONPATH=. dbus-run-session -- xvfb-run -a sh -c 'PILOT_TEST_XVFB=$DISPLAY /usr/bin/python3 test/manual_stop.py'
+```

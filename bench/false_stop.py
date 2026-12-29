@@ -7,7 +7,6 @@ import time
 assert os.environ.get("XDG_RUNTIME_DIR") == "/tmp/pilot-t/run", "not the test desktop"
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "new"))
-os.environ.pop("PILOT_FORCE", None)
 from desk import Desk
 
 

@@ -1,0 +1,253 @@
+#!/usr/bin/python3
+"""See and operate the screen of Brandon's Lenovo.
+
+laptop [ACTION ...]   run the actions in order, wait for the screen to settle, save a
+                      screenshot and print its path
+  move X Y | click X Y [left|right|middle [COUNT]] | drag X1 Y1 X2 Y2
+  key ctrl+l | type "text" | scroll STEPS (positive is down) | wait SECONDS
+laptop stop           end the session now, including any action in progress
+laptop resume         clear a manual stop only when Brandon asks to resume
+
+Separate actions with a comma argument:  laptop click 400 300 , type hello , key enter
+Coordinates are pixels in the screenshot. Use the red Stop Pilot button to interrupt.
+
+The first call opens a session (a few seconds) that stays warm until two idle minutes
+pass. The laptop shows its orange sharing icon for that whole time.
+"""
+import fcntl
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# Under the home folder because /tmp is shared with guest accounts.
+FOLDER = Path.home() / ".cache/laptop-control"
+SOCK = FOLDER / "pilot.sock"
+STOPPED = FOLDER / "stopped"  # touched by every stop
+BEGIN = time.time()
+LIMIT = 180  # seconds allowed for one request
+BOOT = ("export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+        "export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus; "
+        "exec /usr/bin/python3 -c 'import os; r=lambda n: os.read(0,n); s=b\"\"\n"
+        "while not s.endswith(b\"\\n\"): s+=r(1)\n"
+        "n=int(s); c=b\"\"\n"
+        "while len(c)<n: c+=r(n-len(c))\n"
+        "exec(compile(c,\"daemon.py\",\"exec\"))'")
+
+
+def send(f, header, body=b""):
+    f.write(json.dumps({**header, "size": len(body)}).encode() + b"\n" + body)
+    f.flush()
+
+
+def receive(f):
+    line = f.readline()
+    if not line:
+        raise EOFError
+    header = json.loads(line)
+    body = f.read(header["size"])
+    if len(body) != header["size"]:
+        raise EOFError
+    return header, body
+
+
+def broker(lock_fd):
+    """Hold the SSH pipe to the laptop and pass requests through one at a time."""
+    import io
+
+    from PIL import Image
+
+    errors = tempfile.TemporaryFile()
+    ssh = subprocess.Popen([str(Path.home() / ".local/bin/lenovo"), "-o", "ServerAliveInterval=5",
+                            "-o", "ServerAliveCountMax=3", BOOT], stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE, stderr=errors)
+    code = (HERE / "daemon.py").read_bytes()
+    turn = threading.Lock()
+    stopped = threading.Event()
+    screen = None  # the laptop sends only what changed, so the full picture is kept here
+
+    def picture(header, body):
+        nonlocal screen
+        if screen is None:
+            screen = Image.new("RGB", header["screen"])
+        for x, y, size in header.pop("parts"):
+            screen.paste(Image.open(io.BytesIO(body[:size])), (x, y))
+            body = body[size:]
+        out = io.BytesIO()
+        screen.save(out, "JPEG", quality=88, subsampling=0)
+        return out.getvalue()
+
+    def why():
+        errors.seek(0)
+        return errors.read().decode(errors="replace").strip()[-1500:] or "the laptop session closed"
+
+    def handle(conn):
+        with conn, conn.makefile("rwb") as f:
+            request, _ = receive(f)
+            if request.get("stop"):
+                stopped.set()
+                ssh.kill()
+                send(f, {"stopped": True})
+                return
+            state = {"gone": False, "running": False}
+            guard = threading.Lock()
+
+            def watch():
+                # The caller sends one request, so end of file here means it was killed.
+                try:
+                    alive = conn.recv(1, socket.MSG_PEEK)
+                except OSError:
+                    alive = b""
+                with guard:
+                    state["gone"] = not alive
+                    if state["gone"] and state["running"] and request["actions"]:
+                        ssh.kill()
+
+            threading.Thread(target=watch, daemon=True).start()
+            with turn:
+                with guard:
+                    if state["gone"]:
+                        return
+                    state["running"] = True
+                timer = threading.Timer(LIMIT, ssh.kill)
+                timer.start()
+                try:
+                    ssh.stdin.write(json.dumps(request).encode() + b"\n")
+                    ssh.stdin.flush()
+                    header, body = receive(ssh.stdout)
+                    if "parts" in header:
+                        header["sent"] = len(body)
+                        body = picture(header, body)
+                except (EOFError, OSError):
+                    header, body = {"error": ("stopped" if stopped.is_set() else why())
+                                    + "; some actions may already have been sent"}, b""
+                finally:
+                    timer.cancel()
+                    with guard:
+                        state["running"] = False
+                send(f, header, body)
+
+    server = socket.socket(socket.AF_UNIX)
+    timer = threading.Timer(30, ssh.kill)
+    timer.start()
+    try:
+        ssh.stdin.write(b"%d\n" % len(code) + code)
+        ssh.stdin.flush()
+        first, _ = receive(ssh.stdout)
+    except (EOFError, OSError):
+        first = {"error": why()}
+    timer.cancel()
+    if "error" in first:
+        ssh.kill()
+        sys.exit(first["error"])
+    SOCK.unlink(missing_ok=True)
+    server.bind(str(SOCK))
+    server.listen()
+    try:
+        print("ready", flush=True)
+    except OSError:
+        pass  # the caller was killed; the session is still reachable
+    os.close(lock_fd)
+
+    def accept():
+        while True:
+            threading.Thread(target=handle, args=(server.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    ssh.wait()
+    SOCK.unlink(missing_ok=True)
+    time.sleep(0.2)  # let handlers report the closed session
+    os._exit(0)
+
+
+def connect(start=True):
+    """Connect to the broker, starting it if needed."""
+    with open(FOLDER / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(str(SOCK))
+            return s
+        except OSError:
+            if not start:
+                return None
+        with open(FOLDER / "broker.log", "w+") as log:
+            p = subprocess.Popen([sys.executable, __file__, "--broker", str(lock.fileno())],
+                                 pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=log, start_new_session=True)
+            if p.stdout.readline() != b"ready\n":
+                p.wait()
+                log.seek(0)
+                sys.exit(log.read().strip()[-2000:] or "the laptop session did not start")
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(str(SOCK))
+        return s
+
+
+def ask(request, start=True):
+    s = connect(start)
+    if s is None:
+        return None, b""
+    if start and STOPPED.exists() and STOPPED.stat().st_mtime > BEGIN:
+        s.close()
+        sys.exit("stopped; nothing was sent")
+    with s, s.makefile("rwb") as f:
+        send(f, request)
+        return receive(f)
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] in (["-h"], ["--help"]):
+        sys.exit(print(__doc__))
+    os.umask(0o077)
+    FOLDER.mkdir(mode=0o700, exist_ok=True)
+    if args[:1] == ["--broker"]:
+        return broker(int(args[1]))
+    if args == ["stop"]:
+        STOPPED.touch()
+        header, _ = ask({"stop": True}, start=False)
+        return print("stopped" if header else "no session was open")
+    if args == ["resume"]:
+        subprocess.run([str(Path.home() / ".local/bin/lenovo"),
+                        'rm -f "/run/user/$(id -u)/pilot-remote-stopped"'], check=True)
+        return print("Ready. Look before acting.")
+    if args[:1] == ["--force"]:  # older MCP clients
+        args = args[1:]
+    actions, cur = [], []
+    for a in args + [","]:
+        if a != ",":
+            cur.append(a)
+        elif cur:
+            actions.append(cur)
+            cur = []
+    begin = time.monotonic()
+    try:
+        header, body = ask({"actions": actions})
+    except (EOFError, OSError):
+        sys.exit("the session closed during the request; look again before repeating any action")
+    if header.get("error"):
+        sys.exit(header["error"])
+    for old in FOLDER.glob("screen-*.jpg"):
+        if time.time() - old.stat().st_mtime > 3600:
+            old.unlink(missing_ok=True)
+    out = FOLDER / f"screen-{time.strftime('%H%M%S')}-{secrets.token_hex(2)}.jpg"
+    out.write_bytes(body)
+    print(out)
+    print(f"{time.monotonic() - begin:.2f} s; the screen last changed {header['age']} s before capture, "
+          f"{header['took']} s on the laptop, {header['sent'] / 1000:.0f} KB",
+          file=sys.stderr)
+    if header["problem"]:
+        print(header["problem"], file=sys.stderr)
+        sys.exit(3)
+
+
+if __name__ == "__main__":
+    main()

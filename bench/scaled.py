@@ -11,7 +11,6 @@ from PIL import Image
 assert os.environ.get("XDG_RUNTIME_DIR") == "/tmp/pilot-t/run", "not the test desktop"
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, "new"))
-os.environ["PILOT_FORCE"] = "1"
 from desk import Desk
 
 LOG = os.path.join(here, "events-s")

@@ -14,7 +14,6 @@ import time
 assert os.environ.get("XDG_RUNTIME_DIR") == "/tmp/pilot-t/run", "not the test desktop"
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(here, sys.argv[3] if len(sys.argv) > 3 else "new"))
-os.environ["PILOT_FORCE"] = "1"  # the test desktop has no real devices, so real input cannot reach it
 from desk import Desk
 
 LOG = os.path.join(here, "events-" + sys.argv[1])

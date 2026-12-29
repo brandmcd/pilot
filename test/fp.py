@@ -1,4 +1,4 @@
-# fresh control sessions, takeover check on: is the first keystroke mistaken for a person?
+# Check that fresh sessions finish despite hardware activity.
 import subprocess,json,os,sys
 def hw(): return sum(sum(int(n) for n in l.split()[1:] if n.isdigit()) for l in open("/proc/interrupts") if "i8042" in l or "SYNA" in l)
 for i in range(8):
@@ -6,6 +6,6 @@ for i in range(8):
     r=lambda:(lambda h:(h,p.stdout.read(h["size"])))(json.loads(p.stdout.readline()))
     r(); out=[]
     for acts in ([],[["key","ctrl+a"],["type","x"]],[["type","the quick brown fox jumps over the lazy dog"]],[["key","enter"]]):
-        a=hw(); p.stdin.write((json.dumps({"actions":acts,"force":False})+"\n").encode()); p.stdin.flush(); h,_=r()
+        a=hw(); p.stdin.write((json.dumps({"actions":acts})+"\n").encode()); p.stdin.flush(); h,_=r()
         out.append((bool(h.get("problem")), hw()-a))
     print("(stopped, real key/touch events):",out,flush=True); p.stdin.close(); p.wait()

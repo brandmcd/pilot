@@ -1,7 +1,7 @@
 # usage: t.sh start|shot NAME|say N|cmd ...
 . /tmp/pilot-t/env
 export PILOT_SETTINGS=/tmp/pilot-t/pilot.json DISPLAY=:2 XAUTHORITY=$(ls -t /tmp/pilot-t/run/.mutter-Xwaylandauth.* | head -1) PATH=$HOME/.local/bin:$PATH
-export PILOT_FORCE=${FORCE-1} PILOT_MIC=pilot_mic PILOT_SPEAKER=${SPK-pilot_test} PILOT_SOCK=/tmp/pilot-t/run/pilot.sock PYTHONUNBUFFERED=1
+export PILOT_MIC=pilot_mic PILOT_SPEAKER=${SPK-pilot_test} PILOT_SOCK=/tmp/pilot-t/run/pilot.sock PYTHONUNBUFFERED=1
 P=${APP-/tmp/pilot-t/app}; V=$HOME/.local/share/pilot/venv/bin/python; cd /tmp/pilot-t
 case $1 in
  start) pw-cli ls Node | grep -q pilot_mic || setsid pw-loopback --capture-props='media.class=Audio/Sink node.name=pilot_test priority.session=1' --playback-props='media.class=Audio/Source node.name=pilot_mic priority.session=1' >/dev/null 2>&1 </dev/null &
@@ -17,7 +17,7 @@ import subprocess,json,io,sys,os
 from PIL import Image
 p=subprocess.Popen(["/usr/bin/python3","/tmp/pilot-t/app/daemon.py"],stdin=-1,stdout=-1)
 r=lambda:(lambda h:(h,p.stdout.read(h["size"])))(json.loads(p.stdout.readline()))
-r();p.stdin.write(b'{"actions":%s,"force":true}\n' % sys.argv[2].encode());p.stdin.flush();h,b=r()
+r();p.stdin.write(b'{"actions":%s}\n' % sys.argv[2].encode());p.stdin.flush();h,b=r()
 im=Image.new("RGB",h["screen"])
 for x,y,s in h["parts"]: im.paste(Image.open(io.BytesIO(b[:s])),(x,y)); b=b[s:]
 im.save(f"/tmp/pilot-t/{sys.argv[1]}.jpg",quality=80); p.stdin.close()

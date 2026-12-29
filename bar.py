@@ -26,6 +26,7 @@ CSS = b"""
 .pilot button { background: transparent; border: none; box-shadow: none; padding: 6px; border-radius: 8px;
   color: #d5d7da; -gtk-icon-shadow: none; text-shadow: none; min-width: 20px; min-height: 20px; }
 .pilot button:hover { background: #35373b; }
+.pilot button.destructive-action { background: #b3261e; color: white; }
 .pilot button.off { color: #ff8f7d; }
 .pilot button.allow { background: #f3f3f1; padding: 8px 18px; }
 .pilot button.allow label { color: #202124; font-weight: 600; }
@@ -73,7 +74,7 @@ class Bar:
         for label, kind, allowed in (("Don't allow", "deny", False), ("Allow", "allow", True)):
             b = Gtk.Button(label=label)
             b.get_style_context().add_class(kind)
-            b.connect("clicked", lambda _, a=allowed: self.touched() or app.decide(a))
+            b.connect("clicked", lambda _, a=allowed: app.decide(a))
             buttons.add(b)
         for w in (title, scroll, buttons):
             self.card.add(w)
@@ -97,7 +98,8 @@ class Bar:
         self.sound = self.button(row, "audio-volume-high-symbolic", "Stop speaking replies",
                                  lambda: app.speak(not app.settings.get("voice", True)))
         self.button(row, "input-keyboard-symbolic", "Type instead", self.open_entry)
-        self.stop = self.button(row, "media-playback-stop-symbolic", "Stop this task", lambda: app.halt())
+        self.stop = self.button(row, "media-playback-stop-symbolic", "Stop this task", app.halt, signal="pressed")
+        self.stop.get_style_context().add_class("destructive-action")
         self.button(row, "view-more-symbolic", "Model and microphone", self.open_menu)
         self.button(row, "window-close-symbolic", "Close Pilot", app.quit)
 
@@ -138,11 +140,11 @@ class Bar:
                          ellipsize=Pango.EllipsizeMode.NONE if lines > 9 else Pango.EllipsizeMode.END,
                          width_chars=30, max_width_chars=30)
 
-    def button(self, row, icon, tip, action):
+    def button(self, row, icon, tip, action, signal="clicked"):
         b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
         b.set_tooltip_text(tip)
         b.set_valign(Gtk.Align.CENTER)
-        b.connect("clicked", lambda _: self.touched() or action())
+        b.connect(signal, lambda _: action())
         row.pack_start(b, False, False, 0)
         return b
 
@@ -161,21 +163,16 @@ class Bar:
         self.window.move(self.spot[0] - w, max(0, self.spot[1] - h))
 
     def pressed(self, _, event):
-        self.touched()
         self.grip = (self.spot[0] - event.x_root, self.spot[1] - event.y_root)
 
     def dragged(self, _, event):
         if not event.state & Gdk.ModifierType.BUTTON1_MASK:
             self.grip = None  # the button is up, so this is only the pointer passing over
         if self.grip:
-            self.touched()
             a, (w, h) = self.area(), self.window.get_size()
             self.spot = (max(a.x + w, min(a.x + a.width, int(event.x_root + self.grip[0]))),
                          max(a.y + h, min(a.y + a.height, int(event.y_root + self.grip[1]))))
             self.place()
-
-    def touched(self):
-        self.app.last_touch = time.monotonic()
 
     # Contents
 
@@ -265,7 +262,6 @@ class Bar:
         words = self.entry.get_text().strip()
         self.entry.set_text("")
         self.typing.hide()
-        self.touched()
         if words:
             self.app.instruct(words)
 
@@ -283,7 +279,7 @@ class Bar:
     # Called from other threads
 
     def passable(self, on):
-        """Let clicks fall through the bar while Claude acts. Waits until it has taken effect."""
+        """Let clicks through everywhere except Stop while Pilot acts. Waits until it has taken effect."""
         done = threading.Event()
         blocked = False
 
@@ -293,8 +289,14 @@ class Bar:
                 blocked = True
                 done.set()
                 return
-            for w in (self.window, self.typing):
-                w.input_shape_combine_region(cairo.Region() if on else None)
+            region = None
+            if on:
+                # The button may still be waiting for its first allocation.
+                self.window.check_resize()
+                x, y = self.stop.translate_coordinates(self.window, 0, 0)
+                region = cairo.Region(cairo.RectangleInt(x, y, self.stop.get_allocated_width(),
+                                                         self.stop.get_allocated_height()))
+            self.window.input_shape_combine_region(region)
             Gdk.Display.get_default().sync()
             done.set()
         self.later(change)

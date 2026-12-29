@@ -20,15 +20,15 @@ class Races(unittest.TestCase):
     def act(self):
         self.app.tool("act", {"actions": [["type", "old"]]}, self.app.brain.session)
 
-    def test_stop_during_rest(self):
+    def test_stop_during_bar_setup(self):
         a = self.app
-        a.rest = a.halt
+        a.bar.passable.side_effect = lambda on: on and a.halt()
         self.act()
         a.desk.ask.assert_not_called()
 
-    def test_correction_during_rest(self):
+    def test_correction_during_bar_setup(self):
         a = self.app
-        a.rest = lambda: a.instruct("instead")
+        a.bar.passable.side_effect = lambda on: on and a.instruct("instead")
         self.act()
         a.desk.ask.assert_not_called()
 
@@ -90,16 +90,15 @@ class Races(unittest.TestCase):
 
     def test_daemon_dies_during_action(self):
         a = self.app
-        a.rest = Mock()
         a.desk.ask.side_effect = pilot.SessionClosed("closed")
         self.act()
         self.assertFalse(a.busy)
         a.desk.ask.assert_called_once()
 
-    def test_quit_during_rest(self):
+    def test_quit_during_bar_setup(self):
         a = self.app
         with patch.object(pilot, "Path"):
-            a.rest = a.quit
+            a.bar.passable.side_effect = lambda on: on and a.quit()
             self.act()
         a.desk.ask.assert_not_called()
         a.instruct("old")

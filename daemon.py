@@ -19,7 +19,6 @@ from PIL import Image
 
 RD = "org.gnome.Mutter.RemoteDesktop"
 SC = "org.gnome.Mutter.ScreenCast"
-IDLE = "org.gnome.Mutter.IdleMonitor"
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
 KEYS = {"ctrl": "Control_L", "shift": "Shift_L", "alt": "Alt_L", "super": "Super_L",
         "enter": "Return", "esc": "Escape", "tab": "Tab", "backspace": "BackSpace",
@@ -33,8 +32,6 @@ WINDOW_ROWS = 300
 OPEN_QUIET, OPEN_NO_CHANGE = 0.25, 2  # the same for a window that is opening
 THIN = 8  # pixel columns, enough for a cursor and a scrollbar
 CLICK_PAUSE = 0.01  # before, during and after each press; 0.03 before, tested with bench/reliable.py
-TAKEOVER = 1.5  # physical input this recent means Brandon is using the laptop
-LAG = 0.03  # the idle timer registered our own input up to 10 ms late in 399 samples
 
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 ctx = GLib.MainContext.default()
@@ -46,20 +43,6 @@ class Stop(Exception):
 
 class Refused(Exception):
     """The request was not carried out in full; the text says why."""
-
-
-class Takeover(Exception):
-    """Brandon touched the keyboard, touchpad or mouse."""
-
-
-def hardware_events():
-    """Interrupts from the built-in keyboard and touchpad. Injected input does not raise these."""
-    total = 0
-    with open("/proc/interrupts") as f:
-        for line in f:
-            if "i8042" in line or "SYNA" in line:
-                total += sum(int(n) for n in line.split()[1:] if n.isdigit())
-    return total
 
 
 def call(name, path, iface, method, sig=None, *args):
@@ -105,7 +88,6 @@ class Desktop:
         self.held = []  # undo calls for keys and buttons that are down
         self.moved = self.typed = False
         self.last_input = 0.0
-        self.watch = None  # (start time, hardware events) while a batch may be interrupted
         self.pipe = None
         self.encoded = None  # (pixels, size, JPEG) of the last encode
         self.session = call(RD, "/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession")[0]
@@ -170,20 +152,6 @@ class Desktop:
                 raise Refused(message)
             self.pause(0.01)
 
-    def person_active(self):
-        """Seconds since someone else's input, or None if the last input was ours."""
-        idle = call(IDLE, "/org/gnome/Mutter/IdleMonitor/Core", IDLE, "GetIdletime")[0] / 1000
-        return idle if idle < time.monotonic() - self.last_input - LAG else None
-
-    def guard(self):
-        """Called before every injected event, so a takeover stops a batch partway through."""
-        if self.watch is None:
-            return
-        begin, events = self.watch
-        active = self.person_active()
-        if hardware_events() != events or active is not None and active < time.monotonic() - begin:
-            raise Takeover
-
     # Input. Every press records how to undo it, so a failure cannot leave a key down.
 
     def send(self, method, sig, *args):
@@ -191,8 +159,7 @@ class Desktop:
         self.last_input = time.monotonic()
 
     def down(self, method, sig, code):
-        if not self.held:
-            self.guard()
+        self.pause(0)
         self.held.append((method, sig, code))
         self.send(method, sig, code, True)
 
@@ -208,7 +175,7 @@ class Desktop:
                 pass
 
     def move(self, x, y, pause=0.03):
-        self.guard()
+        self.pause(0)
         if not self.moved:
             # GNOME 50 loses the first click of a session unless the pointer has moved twice.
             self.moved = True
@@ -246,14 +213,12 @@ class Desktop:
         self.pause(0.001)
 
     def type(self, syms):
-        for i, s in enumerate(syms):
-            if i % 20 == 19:
-                self.pause(0.045)  # a gap in our own input, so the idle timer can show Brandon's
+        for s in syms:
             self.press(s)
 
     def scroll(self, steps):
         for _ in range(abs(steps)):
-            self.guard()
+            self.pause(0)
             self.send("NotifyPointerAxisDiscrete", "(ui)", 0, 1 if steps > 0 else -1)
             self.pause(0.015)
 
@@ -325,7 +290,7 @@ class Desktop:
             self.pause(0.01)
         return shown
 
-    def run(self, actions, force, width=None, wait="settle", patience=0):
+    def run(self, actions, width=None, wait="settle", patience=0):
         """Carry out the actions. Returns None, or the reason it stopped early."""
         if call("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "GetActive")[0]:
             raise Refused("the laptop is locked")
@@ -333,19 +298,12 @@ class Desktop:
             steps = [self.parse(a, width) for a in actions]
         except (ValueError, TypeError) as e:
             raise Refused(f"{e}; nothing was sent")
-        problem, begin, n = None, time.monotonic(), 0
-        self.watch = None if force else (begin, hardware_events())
+        problem, begin = None, time.monotonic()
         try:
-            active = self.person_active()
-            if steps and not force and active is not None and active < TAKEOVER:
-                raise Takeover
-            for n, (step, args) in enumerate(steps):
+            for step, args in steps:
                 self.pause(0)
                 step(*args)
-        except Takeover:
-            problem = f"Brandon is using the laptop; stopped at action {n + 1} of {len(steps)}"
         finally:
-            self.watch = None
             self.release()
         if wait == "open":
             problem = None if self.appear(begin, patience or OPEN_NO_CHANGE) else "no window appeared"
@@ -421,7 +379,7 @@ def serve():
             try:
                 width = request.get("width")
                 wait = request.get("wait", "settle")
-                problem = desk.run(request["actions"], request.get("force", False), width, wait,
+                problem = desk.run(request["actions"], width, wait,
                                    request.get("patience", 0))
                 body, size, age = (b"", desk.size(width), 0) if wait == "none" else desk.jpeg(width)
                 reply({"problem": problem, "parts": [[0, 0, len(body)]], "screen": size,
